@@ -5,6 +5,7 @@ const LEGACY_KEY = 'videoteca.items.v1'; // videos guardados antes de tener cuen
 const COLUMNS = 'id,url,title,custom_title,source,thumbnail,description,category_id,position,created_at,watched_at';
 const WATCH_KEY = 'videotk.watchFilter';
 const PLATFORM_KEY = 'videotk.platformFilter';
+const VIEW_KEY = 'videotk.viewMode';
 const FILTER_KEY = 'videotk.filter';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
@@ -36,6 +37,8 @@ const ui = {
   previewPh: $('previewPh'), previewSource: $('previewSource'), previewTitle: $('previewTitle'),
   search: $('search'), count: $('count'), list: $('list'), empty: $('empty'),
   editDialog: $('editDialog'), editForm: $('editForm'), watchFilter: $('watchFilter'), platformFilter: $('platformFilter'), editTitle: $('editTitle'), editName: $('editName'), editDesc: $('editDesc'),
+  listViewBtn: $('listViewBtn'), cardsViewBtn: $('cardsViewBtn'),
+  filtersDialog: $('filtersDialog'), filterBadge: $('filterBadge'), activeFilters: $('activeFilters'), closeFilters: $('closeFilters'),
   accountDialog: $('accountDialog'), settingsDialog: $('settingsDialog'), importFile: $('importFile'),
   newDialog: $('newDialog'), notice: $('notice'),
   viewer: $('viewer'), player: $('player'), viewerSource: $('viewerSource'),
@@ -63,6 +66,8 @@ try { const saved = localStorage.getItem(WATCH_KEY); if (saved === 'pending' || 
 // Filtro de plataforma: null = todas; si no, el id de platformOf().
 let platformFilter = null;
 try { platformFilter = localStorage.getItem(PLATFORM_KEY) || null; } catch { /* todas */ }
+let viewMode = 'cards';
+try { viewMode = localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'cards'; } catch { /* tarjetas */ }
 
 /* ---------- Base de datos ---------- */
 
@@ -424,11 +429,11 @@ function currentPlatform() {
 function renderPlatformFilter() {
   const list = platformCounts();
   const active = currentPlatform();
-  ui.platformFilter.hidden = list.length < 2 && !active;
+  $('platformSection').hidden = list.length < 2 && !active;
   const nodes = [chip(`Todas · ${items.length}`, active === null, () => setPlatformFilter(null), 'chip soft')];
   for (const { platform, count } of list) {
     const button = chip('', active === platform.id, () => setPlatformFilter(platform.id), 'chip soft');
-    button.append(platformLabel(platform, `${platform.name} · ${count}`));
+    button.append(platformLabel(platform, `${platform.name} · ${count}`, true));
     nodes.push(button);
   }
   ui.platformFilter.replaceChildren(...nodes);
@@ -443,6 +448,12 @@ function setPlatformFilter(value) {
 function setWatchFilter(value) {
   watchFilter = value;
   try { localStorage.setItem(WATCH_KEY, value); } catch { /* no es grave */ }
+  render();
+}
+
+function setViewMode(value) {
+  viewMode = value === 'list' ? 'list' : 'cards';
+  try { localStorage.setItem(VIEW_KEY, viewMode); } catch { /* la vista actual funciona igual */ }
   render();
 }
 
@@ -479,20 +490,55 @@ function renderFilters() {
     chip(`Vistos · ${seenCount}`, watchFilter === 'seen', () => setWatchFilter('seen'), 'chip soft'),
   );
   renderPlatformFilter();
-  updateFilterFade();
-  const pressed = ui.filters.querySelector('[aria-pressed="true"]');
-  if (pressed && filter !== null) pressed.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  renderActiveFilters();
 }
 
-// Difumina los bordes de la fila de filtros solo donde hay más para deslizar.
-function updateFilterFade() {
-  const row = ui.filters;
-  row.classList.toggle('more-left', row.scrollLeft > 2);
-  row.classList.toggle('more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
+// Filtros puestos, como chips con × debajo del buscador, y su cantidad en el botón Filtrar.
+function renderActiveFilters() {
+  const active = [];
+  const filter = currentFilter();
+  if (filter !== null) active.push({ label: filter === '' ? 'Sin categoría' : catName(filter), clear: () => setFilter(null) });
+  if (watchFilter !== 'all') active.push({ label: watchFilter === 'seen' ? 'Vistos' : 'Por ver', clear: () => setWatchFilter('all') });
+  const platform = currentPlatform();
+  if (platform) {
+    const found = platformCounts().find((entry) => entry.platform.id === platform);
+    active.push({ label: found ? found.platform.name : platform, platform: found && found.platform, clear: () => setPlatformFilter(null) });
+  }
+  ui.filterBadge.hidden = !active.length;
+  ui.filterBadge.textContent = String(active.length);
+  $('filterBtn').classList.toggle('on', active.length > 0);
+  $('filterBtn').setAttribute('aria-label', active.length ? `Filtrar (${active.length} activos)` : 'Filtrar');
+  ui.activeFilters.hidden = !active.length;
+  ui.activeFilters.replaceChildren(...active.map(({ label, platform: p, clear }) => {
+    const button = chip('', null, clear, 'chip activechip');
+    button.append(p ? platformLabel(p, label, true) : label, el('span', 'x', '×'));
+    button.setAttribute('aria-label', `Quitar filtro ${label}`);
+    return button;
+  }));
+  if (active.length > 1) {
+    const all = chip('Quitar todos', null, clearFilters, 'chip activechip clearall');
+    ui.activeFilters.append(all);
+  }
 }
-ui.filters.addEventListener('scroll', updateFilterFade, { passive: true });
-window.addEventListener('resize', updateFilterFade);
-$('catsBtn').addEventListener('click', () => openCategories());
+
+function clearFilters() {
+  activeFilter = null;
+  watchFilter = 'all';
+  platformFilter = null;
+  try {
+    localStorage.setItem(FILTER_KEY, 'null');
+    localStorage.setItem(WATCH_KEY, 'all');
+    localStorage.removeItem(PLATFORM_KEY);
+  } catch { /* no es grave */ }
+  render();
+}
+
+$('filterBtn').addEventListener('click', () => { render(); ui.filtersDialog.showModal(); });
+$('closeFilters').addEventListener('click', () => ui.filtersDialog.close());
+$('clearFilters').addEventListener('click', clearFilters);
+// Tocar fuera de la ventana también la cierra.
+ui.filtersDialog.addEventListener('click', (event) => { if (event.target === ui.filtersDialog) ui.filtersDialog.close(); });
+$('catsBtn').addEventListener('click', () => { ui.filtersDialog.close(); openCategories(); });
 
 /* Ventana "Tus categorías" */
 
@@ -558,22 +604,22 @@ function hostOf(url) {
 
 // Plataformas conocidas: se reconocen por el dominio del link (y sus subdominios).
 const PLATFORMS = [
-  { id: 'youtube', name: 'YouTube', color: '#ff0033', hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] },
-  { id: 'facebook', name: 'Facebook', color: '#1877f2', hosts: ['facebook.com', 'fb.watch', 'fb.com'] },
-  { id: 'instagram', name: 'Instagram', color: '#e1306c', hosts: ['instagram.com', 'instagr.am'] },
-  { id: 'tiktok', name: 'TikTok', color: '#25f4ee', hosts: ['tiktok.com'] },
-  { id: 'x', name: 'X', color: '#a3a3a3', hosts: ['x.com', 'twitter.com', 't.co'] },
-  { id: 'threads', name: 'Threads', color: '#a3a3a3', hosts: ['threads.net', 'threads.com'] },
-  { id: 'vimeo', name: 'Vimeo', color: '#1ab7ea', hosts: ['vimeo.com'] },
-  { id: 'twitch', name: 'Twitch', color: '#9146ff', hosts: ['twitch.tv'] },
-  { id: 'kick', name: 'Kick', color: '#53fc18', hosts: ['kick.com'] },
-  { id: 'reddit', name: 'Reddit', color: '#ff4500', hosts: ['reddit.com', 'redd.it'] },
-  { id: 'dailymotion', name: 'Dailymotion', color: '#0d65d9', hosts: ['dailymotion.com', 'dai.ly'] },
-  { id: 'pinterest', name: 'Pinterest', color: '#e60023', hosts: ['pinterest.com', 'pin.it'] },
-  { id: 'snapchat', name: 'Snapchat', color: '#fffc00', hosts: ['snapchat.com'] },
-  { id: 'linkedin', name: 'LinkedIn', color: '#0a66c2', hosts: ['linkedin.com', 'lnkd.in'] },
-  { id: 'rumble', name: 'Rumble', color: '#85c742', hosts: ['rumble.com'] },
-  { id: 'bilibili', name: 'Bilibili', color: '#00a1d6', hosts: ['bilibili.com', 'b23.tv'] },
+  { id: 'youtube', name: 'YouTube', color: '#ff0033', icon: 'youtube', hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] },
+  { id: 'facebook', name: 'Facebook', color: '#1877f2', icon: 'facebook', hosts: ['facebook.com', 'fb.watch', 'fb.com'] },
+  { id: 'instagram', name: 'Instagram', color: '#e1306c', icon: 'instagram', hosts: ['instagram.com', 'instagr.am'] },
+  { id: 'tiktok', name: 'TikTok', color: '#25f4ee', icon: 'tiktok', hosts: ['tiktok.com'] },
+  { id: 'x', name: 'X', color: '#a3a3a3', icon: 'x', hosts: ['x.com', 'twitter.com', 't.co'] },
+  { id: 'threads', name: 'Threads', color: '#a3a3a3', icon: 'threads', hosts: ['threads.net', 'threads.com'] },
+  { id: 'vimeo', name: 'Vimeo', color: '#1ab7ea', icon: 'vimeo', hosts: ['vimeo.com'] },
+  { id: 'twitch', name: 'Twitch', color: '#9146ff', icon: 'twitch', hosts: ['twitch.tv'] },
+  { id: 'kick', name: 'Kick', color: '#53fc18', icon: 'kick', hosts: ['kick.com'] },
+  { id: 'reddit', name: 'Reddit', color: '#ff4500', icon: 'reddit', hosts: ['reddit.com', 'redd.it'] },
+  { id: 'dailymotion', name: 'Dailymotion', color: '#0d65d9', icon: 'dailymotion', hosts: ['dailymotion.com', 'dai.ly'] },
+  { id: 'pinterest', name: 'Pinterest', color: '#e60023', icon: 'pinterest', hosts: ['pinterest.com', 'pin.it'] },
+  { id: 'snapchat', name: 'Snapchat', color: '#fffc00', icon: 'snapchat', hosts: ['snapchat.com'] },
+  { id: 'linkedin', name: 'LinkedIn', color: '#0a66c2', icon: 'linkedin', hosts: ['linkedin.com', 'lnkd.in'] },
+  { id: 'rumble', name: 'Rumble', color: '#85c742', icon: 'rumble', hosts: ['rumble.com'] },
+  { id: 'bilibili', name: 'Bilibili', color: '#00a1d6', icon: 'bilibili', hosts: ['bilibili.com', 'b23.tv'] },
 ];
 const platformCache = new Map();
 
@@ -590,9 +636,21 @@ function platformOf(url) {
 }
 
 // Nombre de la plataforma con su punto de color (para tarjetas, filtros y reproductor).
-function platformLabel(platform, text = platform.name) {
+function platformLabel(platform, text = platform.name, withIcon = false) {
   const span = el('span', 'platform');
-  if (platform.color) {
+  if (withIcon && platform.icon) {
+    const image = el('img', 'platform-icon');
+    image.src = `https://cdn.simpleicons.org/${platform.icon}/${String(platform.color).replace('#', '')}`;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
+    image.onerror = () => {
+      const dot = el('span', 'pdot');
+      dot.style.background = platform.color;
+      image.replaceWith(dot);
+    };
+    span.append(image);
+  } else if (platform.color) {
     const dot = el('span', 'pdot');
     dot.style.background = platform.color;
     span.append(dot);
@@ -986,6 +1044,9 @@ function render() {
   // Mientras se arrastra una tarjeta no se redibuja la lista (se hace al soltarla).
   if (sorter.active()) { sorter.later(render); return; }
   renderFilters();
+  ui.list.classList.toggle('list-mode', viewMode === 'list');
+  ui.listViewBtn.setAttribute('aria-pressed', String(viewMode === 'list'));
+  ui.cardsViewBtn.setAttribute('aria-pressed', String(viewMode === 'cards'));
   const filter = currentFilter();
   const query = ui.search.value.trim().toLowerCase();
   const visible = items.filter((item) =>
@@ -999,6 +1060,7 @@ function render() {
   const pending = items.filter((item) => !item.watchedAt).length;
   const summary = visible.length === items.length ? total : `${visible.length} de ${total}`;
   ui.count.textContent = items.length && pending !== items.length ? `${summary} · ${pending} por ver` : summary;
+  ui.closeFilters.textContent = visible.length === 1 ? 'Ver 1 video' : `Ver ${visible.length} videos`;
   ui.empty.hidden = visible.length > 0;
   ui.empty.textContent = !items.length ? 'Pulsa «+ Nuevo» para guardar tu primer video.'
     : query ? 'Ningún video coincide con la búsqueda.'
@@ -1373,6 +1435,8 @@ $('cancelNew').addEventListener('click', () => { resetComposer(); ui.newDialog.c
 ui.newDialog.addEventListener('close', resetComposer);
 
 ui.search.addEventListener('input', render);
+ui.listViewBtn.addEventListener('click', () => setViewMode('list'));
+ui.cardsViewBtn.addEventListener('click', () => setViewMode('cards'));
 
 ui.catAddForm.addEventListener('submit', async (event) => {
   event.preventDefault();

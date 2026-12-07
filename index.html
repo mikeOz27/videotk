@@ -133,17 +133,21 @@
     <section aria-label="Videos guardados">
       <div class="listhead">
         <input id="search" type="search" placeholder="Buscar en tus videos" aria-label="Buscar en tus videos">
-        <span id="count" class="count"></span>
-      </div>
-      <div class="filterbar">
-        <div id="filters" class="chips filters" role="group" aria-label="Filtrar por categoría"></div>
-        <button id="catsBtn" class="catsbtn" type="button" aria-haspopup="dialog" aria-label="Administrar categorías" title="Administrar categorías">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><path d="M7.5 7.5h.01"/></svg>
-          <span>Categorías</span>
+        <button id="filterBtn" class="filterbtn" type="button" aria-haspopup="dialog" aria-label="Filtrar" title="Filtrar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5Z"/></svg>
+          <span id="filterBadge" class="fbadge" hidden></span>
         </button>
+        <span id="count" class="count"></span>
+        <div class="viewtoggle" role="group" aria-label="Diseño de la vista">
+          <button id="listViewBtn" type="button" aria-label="Ver como lista" title="Ver como lista" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg>
+          </button>
+          <button id="cardsViewBtn" type="button" aria-label="Ver como tarjetas" title="Ver como tarjetas" aria-pressed="true">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+          </button>
+        </div>
       </div>
-      <div id="watchFilter" class="chips watchfilter" role="group" aria-label="Filtrar por visto"></div>
-      <div id="platformFilter" class="chips platfilter" role="group" aria-label="Filtrar por plataforma" hidden></div>
+      <div id="activeFilters" class="activefilters" aria-label="Filtros activos" hidden></div>
       <p id="sortHint" class="sorthint" hidden>Consejo: mantén presionada una tarjeta y arrástrala para cambiarla de posición.</p>
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty" hidden></p>
@@ -217,6 +221,25 @@
         <button class="primary" value="ok" type="submit">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="filtersDialog" class="filtersdialog" aria-labelledby="filtersTitle">
+    <h2 id="filtersTitle">Filtrar</h2>
+    <div class="fhead">
+      <p class="fieldlabel" id="filterCatLabel">Categoría</p>
+      <button id="catsBtn" class="linkbtn subtle" type="button" aria-haspopup="dialog">Administrar</button>
+    </div>
+    <div id="filters" class="chips wrap" role="group" aria-labelledby="filterCatLabel"></div>
+    <p class="fieldlabel" id="filterWatchLabel">Estado</p>
+    <div id="watchFilter" class="chips wrap" role="group" aria-labelledby="filterWatchLabel"></div>
+    <div id="platformSection" hidden>
+      <p class="fieldlabel" id="filterPlatformLabel">Plataforma</p>
+      <div id="platformFilter" class="chips wrap" role="group" aria-labelledby="filterPlatformLabel"></div>
+    </div>
+    <div class="actions">
+      <button id="clearFilters" class="ghost" type="button">Limpiar</button>
+      <button id="closeFilters" class="primary" type="button">Listo</button>
+    </div>
   </dialog>
 
   <dialog id="catsDialog" aria-labelledby="catsTitle">
