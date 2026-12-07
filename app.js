@@ -924,7 +924,7 @@ function openViewer(item) {
 
   ui.player.classList.toggle('vertical', embed.vertical);
   ui.player.replaceChildren(frame);
-  ui.viewerSource.replaceChildren(platformLabel(platformOf(item.url)), ...[catName(item.categoryId), watchedLabel(item)].filter(Boolean).map((text) => ` · ${text}`));
+  ui.viewerSource.replaceChildren(platformLabel(platformOf(item.url), undefined, true), ...[catName(item.categoryId), watchedLabel(item)].filter(Boolean).map((text) => ` · ${text}`));
   ui.viewerTitle.textContent = shownTitle(item);
   ui.viewerDesc.textContent = shownDesc(item);
   ui.viewerOpen.href = item.url;
@@ -1006,7 +1006,7 @@ function renderCard(item) {
 
   const meta = el('div', 'meta');
   const source = el('p', 'source');
-  source.append(platformLabel(platformOf(item.url)));
+  source.append(platformLabel(platformOf(item.url), undefined, true));
   const category = catName(item.categoryId);
   if (category) source.append(' · ', el('span', 'cattag', category));
   meta.append(source, el('p', 'title', shownTitle(item)));
