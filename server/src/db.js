@@ -58,12 +58,14 @@ function schema(t) {
       url ${t.text} NOT NULL,
       url_key ${t.key} NOT NULL,
       title ${t.text} NOT NULL,
+      custom_title ${t.text},
       source ${t.text} NOT NULL,
       thumbnail ${t.text} NOT NULL,
       description ${t.text} NOT NULL,
       category_id ${t.id},
       position ${t.num} NOT NULL,
       created_at ${t.ts} NOT NULL,
+      watched_at ${t.ts},
       UNIQUE (user_id, url_key),
       FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
       FOREIGN KEY (category_id, user_id) REFERENCES categories (id, user_id)
@@ -145,10 +147,35 @@ async function openMysql() {
 export const isUniqueError = (error) => error && (error.code === '23505' || error.errno === 1062 || error.errcode === 2067 || error.errcode === 1555 || /UNIQUE constraint failed/.test(error.message || ''));
 export const isForeignKeyError = (error) => error && (error.code === '23503' || error.errno === 1451 || error.errno === 1452 || error.errcode === 787 || /FOREIGN KEY constraint failed/.test(error.message || ''));
 
+async function hasColumn(db, table, column) {
+  try {
+    await db.get(`SELECT ${column} FROM ${table} WHERE 1 = 0`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Columna nueva en una base creada con una versión anterior. Devuelve true si la agregó.
+async function addColumn(db, table, column, type) {
+  if (await hasColumn(db, table, column)) return false;
+  await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  return true;
+}
+
+// Bases creadas antes del título propio: se agrega la columna y los videos que tenían
+// descripción la copian como título (solo esta vez).
+async function addCustomTitle(db) {
+  if (!(await addColumn(db, 'videos', 'custom_title', TYPES[config.db.client].text))) return;
+  await db.run("UPDATE videos SET custom_title = SUBSTR(TRIM(description), 1, 300) WHERE description <> ''");
+}
+
 export async function openDatabase() {
   const open = { sqlite: openSqlite, postgres: openPostgres, mysql: openMysql }[config.db.client];
   const db = await open();
   for (const statement of schema(TYPES[config.db.client])) await db.exec(statement);
+  await addCustomTitle(db);
+  await addColumn(db, 'videos', 'watched_at', TYPES[config.db.client].ts);
   for (const [name, target] of INDEXES) {
     if (config.db.client === 'mysql') {
       const table = target.split(' ')[0];

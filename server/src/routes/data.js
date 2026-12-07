@@ -6,7 +6,7 @@ import { isForeignKeyError, isUniqueError } from '../db.js';
 import { fail, nowIso, requireUser, UUID } from '../http.js';
 import { sha256 } from '../security.js';
 
-const VIDEO_COLUMNS = 'id, url, title, source, thumbnail, description, category_id, position, created_at';
+const VIDEO_COLUMNS = "id, url, title, COALESCE(custom_title, '') AS custom_title, source, thumbnail, description, category_id, position, created_at, watched_at";
 const MAX_BULK = 5000;
 const AVATAR_MAX = 1024 * 1024;
 
@@ -41,6 +41,15 @@ function createdAt(value) {
   return Number.isFinite(time) ? new Date(time).toISOString() : nowIso();
 }
 
+// Fecha de visto: vacío o inválido = por ver.
+function watchedAt(value) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+// Título propio: una línea, máximo 300 caracteres.
+const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+
 function videoRow(userId, body) {
   const url = httpUrl(body.url, 'url', true);
   return {
@@ -49,16 +58,18 @@ function videoRow(userId, body) {
     url,
     url_key: sha256(url),
     title: text(body.title, 300),
+    custom_title: oneLine(body.custom_title),
     source: text(body.source, 80),
     thumbnail: httpUrl(body.thumbnail, 'thumbnail', false),
     description: text(body.description, 5000),
     category_id: categoryId(body.category_id),
     position: position(body.position),
     created_at: createdAt(body.created_at),
+    watched_at: watchedAt(body.watched_at),
   };
 }
 
-const VIDEO_FIELDS = ['id', 'user_id', 'url', 'url_key', 'title', 'source', 'thumbnail', 'description', 'category_id', 'position', 'created_at'];
+const VIDEO_FIELDS = ['id', 'user_id', 'url', 'url_key', 'title', 'custom_title', 'source', 'thumbnail', 'description', 'category_id', 'position', 'created_at', 'watched_at'];
 const values = (row) => VIDEO_FIELDS.map((field) => row[field]);
 const insertVideoSql = `videos (${VIDEO_FIELDS.join(', ')}) VALUES (${VIDEO_FIELDS.map(() => '?').join(', ')})`;
 
@@ -122,6 +133,8 @@ export function dataRoutes(db) {
     }
     if ('position' in body) { sets.push('position = ?'); params.push(position(body.position)); }
     if ('title' in body) { sets.push('title = ?'); params.push(text(body.title, 300)); }
+    if ('watched_at' in body) { sets.push('watched_at = ?'); params.push(watchedAt(body.watched_at)); }
+    if ('custom_title' in body) { sets.push('custom_title = ?'); params.push(oneLine(body.custom_title)); }
     if (!sets.length) fail(400, 'validation_failed', 'No hay nada que cambiar.');
     const { changes } = await db.run(`UPDATE videos SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`, [...params, req.params.id, req.userId]);
     if (!changes) fail(404, 'not_found', 'Ese video no existe.');

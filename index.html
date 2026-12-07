@@ -142,6 +142,7 @@
           <span>Categorías</span>
         </button>
       </div>
+      <div id="watchFilter" class="chips watchfilter" role="group" aria-label="Filtrar por visto"></div>
       <p id="sortHint" class="sorthint" hidden>Consejo: mantén presionada una tarjeta y arrástrala para cambiarla de posición.</p>
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty" hidden></p>
@@ -173,6 +174,9 @@
       <p class="fieldlabel" id="catLabel">Categoría</p>
       <div id="catPicker" class="picker" role="group" aria-labelledby="catLabel"></div>
 
+      <label for="nameInput">Título</label>
+      <input id="nameInput" type="text" maxlength="300" placeholder="Opcional: si lo dejas vacío, se usa el del video">
+
       <label for="descInput">Descripción</label>
       <textarea id="descInput" rows="2" placeholder="¿Por qué guardas este video?"></textarea>
 
@@ -203,6 +207,8 @@
       <p id="editTitle" class="source"></p>
       <p class="fieldlabel" id="editCatLabel">Categoría</p>
       <div id="editCatPicker" class="picker" role="group" aria-labelledby="editCatLabel"></div>
+      <label for="editName">Título</label>
+      <input id="editName" type="text" maxlength="300">
       <label for="editDesc">Descripción</label>
       <textarea id="editDesc" rows="4"></textarea>
       <div class="actions">

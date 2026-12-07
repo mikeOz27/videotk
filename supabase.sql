@@ -95,6 +95,25 @@ alter table public.videos alter column position set default (-extract(epoch from
 alter table public.videos alter column position set not null;
 create index if not exists videos_user_position_idx on public.videos (user_id, position);
 
+-- ---------- Título propio ----------
+-- El usuario puede ponerle su propio título; vacío = se muestra el que trae el video.
+-- Al crear la columna, los videos que ya tenían descripción la copian como título (una sola vez).
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'videos' and column_name = 'custom_title') then
+    alter table public.videos add column custom_title text not null default ''
+      check (char_length(custom_title) <= 300);
+    update public.videos
+      set custom_title = left(btrim(regexp_replace(description, '\s+', ' ', 'g')), 300)
+      where description <> '';
+  end if;
+end $$;
+
+-- ---------- Visto ----------
+-- Fecha en que el usuario marcó el video como visto (vacío = por ver).
+alter table public.videos add column if not exists watched_at timestamptz;
+
 -- Pasa a la tabla nueva las categorías escritas como texto en versiones anteriores.
 insert into public.categories (user_id, name)
   select distinct on (user_id, lower(category)) user_id, category

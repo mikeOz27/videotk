@@ -1079,3 +1079,25 @@ html.show-intro:not(.intro-out) .auth * { animation-play-state: paused !importan
 @media (prefers-reduced-motion: reduce) {
   .introlog, .introlog::before, .introlog::after, .introname, .authwall { animation: none !important; }
 }
+
+/* ---------- Visto ---------- */
+.chips.watchfilter { margin: -4px 0 12px; }
+.chips.watchfilter .chip { padding-block: 4px; font-size: 13px; }
+.card.seen .thumb img, .card.seen .ph { opacity: .5; filter: saturate(.6); }
+.card.seen .title { color: var(--muted); }
+.seenbadge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .72);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.seenbadge .icon { width: 13px; height: 13px; }
+.cardactions .seenbtn.on { color: var(--accent); }

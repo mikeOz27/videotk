@@ -2,7 +2,8 @@
 
 const CONFIG = window.VIDEOTECA_CONFIG || {};
 const LEGACY_KEY = 'videoteca.items.v1'; // videos guardados antes de tener cuenta
-const COLUMNS = 'id,url,title,source,thumbnail,description,category_id,position,created_at';
+const COLUMNS = 'id,url,title,custom_title,source,thumbnail,description,category_id,position,created_at,watched_at';
+const WATCH_KEY = 'videotk.watchFilter';
 const FILTER_KEY = 'videotk.filter';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
@@ -29,11 +30,11 @@ const ui = {
   authView: $('authView'), appView: $('appView'), authForm: $('authForm'), authEmail: $('authEmail'),
   authPassword: $('authPassword'), authBtn: $('authBtn'), authStatus: $('authStatus'),
   accountEmail: $('accountEmail'),
-  form: $('addForm'), url: $('urlInput'), paste: $('pasteBtn'), desc: $('descInput'),
+  form: $('addForm'), url: $('urlInput'), paste: $('pasteBtn'), name: $('nameInput'), desc: $('descInput'),
   save: $('saveBtn'), status: $('status'), preview: $('preview'), previewImg: $('previewImg'),
   previewPh: $('previewPh'), previewSource: $('previewSource'), previewTitle: $('previewTitle'),
   search: $('search'), count: $('count'), list: $('list'), empty: $('empty'),
-  editDialog: $('editDialog'), editForm: $('editForm'), editTitle: $('editTitle'), editDesc: $('editDesc'),
+  editDialog: $('editDialog'), editForm: $('editForm'), watchFilter: $('watchFilter'), editTitle: $('editTitle'), editName: $('editName'), editDesc: $('editDesc'),
   accountDialog: $('accountDialog'), settingsDialog: $('settingsDialog'), importFile: $('importFile'),
   newDialog: $('newDialog'), notice: $('notice'),
   viewer: $('viewer'), player: $('player'), viewerSource: $('viewerSource'),
@@ -55,6 +56,9 @@ let sharedPending = '';  // link compartido desde otra app antes de iniciar sesi
 let activeFilter = null; // null = todas; '' = sin categoría; id = esa categoría
 try { const saved = localStorage.getItem(FILTER_KEY); if (saved !== null) activeFilter = JSON.parse(saved); } catch { /* sin filtro */ }
 if (activeFilter !== null && typeof activeFilter !== 'string') activeFilter = null;
+// Filtro de visto: 'all' (todos), 'pending' (por ver) o 'seen' (vistos).
+let watchFilter = 'all';
+try { const saved = localStorage.getItem(WATCH_KEY); if (saved === 'pending' || saved === 'seen') watchFilter = saved; } catch { /* todos */ }
 
 /* ---------- Base de datos ---------- */
 
@@ -95,7 +99,7 @@ function writeCache() {
 }
 
 function fromRow(row) {
-  return sanitizeItem({ ...row, categoryId: row.category_id, createdAt: Date.parse(row.created_at) });
+  return sanitizeItem({ ...row, customTitle: row.custom_title, categoryId: row.category_id, createdAt: Date.parse(row.created_at), watchedAt: row.watched_at ? Date.parse(row.watched_at) : null });
 }
 
 function toRow(item) {
@@ -103,10 +107,12 @@ function toRow(item) {
     user_id: user.id,
     url: item.url,
     title: item.title,
+    custom_title: item.customTitle,
     source: item.source,
     thumbnail: item.thumbnail,
     description: item.description,
     category_id: item.categoryId || null,
+    watched_at: item.watchedAt ? new Date(item.watchedAt).toISOString() : null,
   };
 }
 
@@ -179,6 +185,27 @@ function safeHttpUrl(value) {
   }
 }
 
+// Una sola línea, sin espacios de más, como máximo 300 caracteres.
+function cleanTitle(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+function shownTitle(item) {
+  return item.customTitle || item.title || item.url;
+}
+
+// La descripción no se repite en la tarjeta si es igual al título.
+function shownDesc(item) {
+  return item.description && cleanTitle(item.description) !== item.customTitle ? item.description : '';
+}
+
+function watchedLabel(item) {
+  if (!item.watchedAt) return '';
+  const date = new Date(item.watchedAt);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return `Visto el ${date.toLocaleDateString('es', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+
 function sanitizeItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const url = safeHttpUrl(raw.url);
@@ -187,6 +214,8 @@ function sanitizeItem(raw) {
     id: typeof raw.id === 'string' && raw.id ? raw.id : newId(),
     url,
     title: String(raw.title || '').slice(0, 300),
+    // Título que pone el usuario; si está vacío se muestra el que trae el video.
+    customTitle: cleanTitle(raw.customTitle),
     source: String(raw.source || hostOf(url)).slice(0, 80),
     thumbnail: safeHttpUrl(raw.thumbnail),
     description: String(raw.description || '').slice(0, 5000),
@@ -194,6 +223,8 @@ function sanitizeItem(raw) {
     // Solo para importar copias: el nombre de la categoría tal como se exportó.
     categoryName: cleanCategory(raw.categoryName || raw.category),
     createdAt: Number(raw.createdAt) || Date.now(),
+    // Cuándo se marcó como visto (null = por ver).
+    watchedAt: Number(raw.watchedAt) > 0 ? Number(raw.watchedAt) : null,
     position: raw.position !== null && raw.position !== undefined && Number.isFinite(Number(raw.position)) ? Number(raw.position) : null,
   };
 }
@@ -369,6 +400,24 @@ function setFilter(value) {
   render();
 }
 
+function setWatchFilter(value) {
+  watchFilter = value;
+  try { localStorage.setItem(WATCH_KEY, value); } catch { /* no es grave */ }
+  render();
+}
+
+// Marca o desmarca un video como visto (guarda la fecha).
+async function toggleWatched(id) {
+  const item = items.find((entry) => entry.id === id);
+  if (!item) return;
+  const watchedAt = item.watchedAt ? null : Date.now();
+  const { error } = await run(db.from('videos').update({ watched_at: watchedAt ? new Date(watchedAt).toISOString() : null }).eq('id', id));
+  if (error) return notify('No se pudo guardar el cambio. Revisa tu conexión.', true);
+  item.watchedAt = watchedAt;
+  writeCache();
+  render();
+}
+
 // El filtro guardado solo se aplica si la categoría existe.
 function currentFilter() {
   if (activeFilter === null) return null;
@@ -383,6 +432,12 @@ function renderFilters() {
   for (const cat of cats) nodes.push(chip(`${cat.name} · ${countIn(cat.id)}`, filter === cat.id, () => setFilter(cat.id)));
   if (cats.length && uncategorized) nodes.push(chip(`Sin categoría · ${uncategorized}`, filter === '', () => setFilter('')));
   ui.filters.replaceChildren(...nodes);
+  const seenCount = items.filter((item) => item.watchedAt).length;
+  ui.watchFilter.replaceChildren(
+    chip('Todos', watchFilter === 'all', () => setWatchFilter('all'), 'chip soft'),
+    chip(`Por ver · ${items.length - seenCount}`, watchFilter === 'pending', () => setWatchFilter('pending'), 'chip soft'),
+    chip(`Vistos · ${seenCount}`, watchFilter === 'seen', () => setWatchFilter('seen'), 'chip soft'),
+  );
   updateFilterFade();
   const pressed = ui.filters.querySelector('[aria-pressed="true"]');
   if (pressed && filter !== null) pressed.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -718,16 +773,16 @@ function openViewer(item) {
 
   const frame = document.createElement('iframe');
   frame.src = embed.src;
-  frame.title = item.title || 'Video';
+  frame.title = shownTitle(item);
   frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
   frame.allowFullscreen = true;
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
 
   ui.player.classList.toggle('vertical', embed.vertical);
   ui.player.replaceChildren(frame);
-  ui.viewerSource.textContent = [item.source || embed.label, catName(item.categoryId)].filter(Boolean).join(' · ');
-  ui.viewerTitle.textContent = item.title || item.url;
-  ui.viewerDesc.textContent = item.description || '';
+  ui.viewerSource.textContent = [item.source || embed.label, catName(item.categoryId), watchedLabel(item)].filter(Boolean).join(' · ');
+  ui.viewerTitle.textContent = shownTitle(item);
+  ui.viewerDesc.textContent = shownDesc(item);
   ui.viewerOpen.href = item.url;
   ui.viewerOpen.textContent = `Abrir en ${embed.label}`;
   ui.viewer.showModal();
@@ -756,6 +811,7 @@ function el(tag, className, text) {
 const ICONS = {
   edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
   trash: ['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6', 'M10 11v6', 'M14 11v6'],
+  check: ['M20 6 9 17l-5-5'],
   tag: ['M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z', 'M7.5 7.5h.01'],
 };
 
@@ -774,7 +830,7 @@ function icon(name) {
 }
 
 function renderCard(item) {
-  const card = el('li', 'card');
+  const card = el('li', item.watchedAt ? 'card seen' : 'card');
   card.dataset.id = item.id;
 
   const link = el('a');
@@ -797,19 +853,31 @@ function renderCard(item) {
   const placeholder = el('span', 'ph');
   placeholder.append(el('span', 'phplay'));
   thumb.append(img, placeholder);
+  if (item.watchedAt) {
+    const badge = el('span', 'seenbadge');
+    badge.append(icon('check'), 'Visto');
+    thumb.append(badge);
+  }
   setThumb(img, placeholder, item.thumbnail, item.url);
 
   const meta = el('div', 'meta');
   const source = el('p', 'source', item.source);
   const category = catName(item.categoryId);
   if (category) source.append(' · ', el('span', 'cattag', category));
-  meta.append(source, el('p', 'title', item.title || item.url));
+  meta.append(source, el('p', 'title', shownTitle(item)));
   link.append(thumb, meta);
   card.append(link);
 
-  if (item.description) card.append(el('p', 'desc', item.description));
+  if (shownDesc(item)) card.append(el('p', 'desc', shownDesc(item)));
 
   const actions = el('div', 'cardactions');
+  const seen = el('button', item.watchedAt ? 'ghost seenbtn on' : 'ghost seenbtn');
+  seen.type = 'button';
+  seen.append(icon('check'));
+  seen.setAttribute('aria-pressed', String(!!item.watchedAt));
+  seen.setAttribute('aria-label', item.watchedAt ? 'Quitar de vistos' : 'Marcar como visto');
+  seen.title = item.watchedAt ? `${watchedLabel(item)}. Toca para quitarlo.` : 'Marcar como visto';
+  seen.addEventListener('click', () => toggleWatched(item.id));
   const edit = el('button', 'ghost');
   edit.type = 'button';
   edit.append(icon('edit'));
@@ -822,7 +890,7 @@ function renderCard(item) {
   remove.setAttribute('aria-label', 'Eliminar');
   remove.title = 'Eliminar';
   remove.addEventListener('click', () => removeItem(item.id));
-  actions.append(edit, remove);
+  actions.append(seen, edit, remove);
   card.append(actions);
   return card;
 }
@@ -835,14 +903,19 @@ function render() {
   const query = ui.search.value.trim().toLowerCase();
   const visible = items.filter((item) =>
     (filter === null || (filter === '' ? !catById(item.categoryId) : item.categoryId === filter))
-    && (!query || `${item.title} ${item.description} ${catName(item.categoryId)} ${item.source} ${item.url}`.toLowerCase().includes(query)));
+    && (watchFilter === 'all' || (watchFilter === 'seen') === !!item.watchedAt)
+    && (!query || `${item.customTitle} ${item.title} ${item.description} ${catName(item.categoryId)} ${item.source} ${item.url}`.toLowerCase().includes(query)));
 
   ui.list.replaceChildren(...visible.map(renderCard));
   const total = items.length === 1 ? '1 video' : `${items.length} videos`;
-  ui.count.textContent = visible.length === items.length ? total : `${visible.length} de ${total}`;
+  const pending = items.filter((item) => !item.watchedAt).length;
+  const summary = visible.length === items.length ? total : `${visible.length} de ${total}`;
+  ui.count.textContent = items.length && pending !== items.length ? `${summary} · ${pending} por ver` : summary;
   ui.empty.hidden = visible.length > 0;
   ui.empty.textContent = !items.length ? 'Pulsa «+ Nuevo» para guardar tu primer video.'
     : query ? 'Ningún video coincide con la búsqueda.'
+    : watchFilter === 'pending' ? '¡Al día! No tienes videos por ver aquí.'
+    : watchFilter === 'seen' ? 'Todavía no marcaste ningún video como visto aquí.'
     : 'No hay videos en esta categoría.';
   let hintSeen = false;
   try { hintSeen = localStorage.getItem(SORT_HINT_KEY) === 'visto'; } catch { /* se muestra */ }
@@ -1136,7 +1209,7 @@ async function removeItem(id) {
   if (!item) return;
   const ok = await askConfirm({
     title: '¿Eliminar este video?',
-    text: item.title || item.url,
+    text: shownTitle(item),
     confirmText: 'Sí, eliminar',
     danger: true,
   });
@@ -1152,7 +1225,9 @@ function openEditor(id) {
   const item = items.find((entry) => entry.id === id);
   if (!item) return;
   editingId = id;
-  ui.editTitle.textContent = item.title || item.url;
+  ui.editTitle.textContent = [item.title || item.url, watchedLabel(item)].filter(Boolean).join(' · ');
+  ui.editName.value = item.customTitle;
+  ui.editName.placeholder = item.title || 'Título del video';
   setPicker(ui.editCatPicker, item.categoryId);
   ui.editDesc.value = item.description;
   ui.editDialog.showModal();
@@ -1185,7 +1260,7 @@ ui.form.addEventListener('submit', async (event) => {
   ui.save.disabled = true;
   setStatus('Guardando…');
   const meta = (await requestPreview()) || { url, title: '', source: hostOf(url), thumbnail: '' };
-  const item = sanitizeItem({ ...meta, url, description: ui.desc.value.trim(), categoryId: pickerValue(ui.catPicker) });
+  const item = sanitizeItem({ ...meta, url, customTitle: ui.name.value, description: ui.desc.value.trim(), categoryId: pickerValue(ui.catPicker) });
   const { data, error } = await run(db.from('videos').insert(toRow(item)).select(COLUMNS).single());
   ui.save.disabled = false;
   if (error) {
@@ -1228,10 +1303,12 @@ ui.editForm.addEventListener('submit', async (event) => {
   if (!event.submitter || event.submitter.value !== 'ok') return;
   const item = items.find((entry) => entry.id === editingId);
   if (!item) return;
+  const customTitle = cleanTitle(ui.editName.value);
   const description = ui.editDesc.value.trim();
   const categoryId = pickerValue(ui.editCatPicker);
-  const { error } = await run(db.from('videos').update({ description, category_id: categoryId || null }).eq('id', item.id));
+  const { error } = await run(db.from('videos').update({ custom_title: customTitle, description, category_id: categoryId || null }).eq('id', item.id));
   if (error) return notify('No se pudo guardar el cambio. Revisa tu conexión.', true);
+  item.customTitle = customTitle;
   item.description = description;
   const filter = currentFilter();
   const moved = filter !== null && filter !== categoryId;

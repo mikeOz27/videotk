@@ -109,6 +109,21 @@ test('categorías y videos de un usuario', async () => {
   assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { position: -1e12 } })).status, 204);
   assert.deepEqual((await call('GET', '/api/videos', { token })).data.map((v) => v.title), ['Uno', 'Dos']);
 
+  // Título propio: vacío al crear, se cambia sin tocar el título del video.
+  assert.equal(video.data.custom_title, '');
+  assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { custom_title: '  Mi   título 	 ' } })).status, 204);
+  const renamed = (await call('GET', '/api/videos', { token })).data.find((v) => v.id === video.data.id);
+  assert.equal(renamed.custom_title, 'Mi título');
+  assert.equal(renamed.title, 'Uno');
+
+  // Visto: se marca con fecha y se quita con null.
+  assert.equal(renamed.watched_at, null);
+  assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { watched_at: '2026-12-07T10:00:00.000Z' } })).status, 204);
+  const seen = (await call('GET', '/api/videos', { token })).data.find((v) => v.id === video.data.id);
+  assert.equal(seen.watched_at, '2026-12-07T10:00:00.000Z');
+  assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { watched_at: null } })).status, 204);
+  assert.equal((await call('GET', '/api/videos', { token })).data.find((v) => v.id === video.data.id).watched_at, null);
+
   // Categoría en uso: no se borra. Sin uso: sí.
   assert.equal((await call('DELETE', `/api/categories/${cat.data.id}`, { token })).data.code, '23503');
   assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { description: 'nueva', category_id: null } })).status, 204);
