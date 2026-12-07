@@ -219,6 +219,47 @@ test('foto de perfil', async () => {
   assert.equal((await fetch(`${base}/api/avatars/${session.user.id}/avatar.jpg`)).status, 404);
 });
 
+test('favoritos, links rotos, miniaturas, respaldos y listas compartidas', async () => {
+  const { token, session } = await signup();
+  const other = await signup();
+  const uid = session.user.id;
+  const cat = await call('POST', '/api/categories', { token, body: { name: 'Recetas' } });
+  const video = await call('POST', '/api/videos', { token, body: { url: 'https://youtu.be/fav', title: 'Pan', description: 'secreto', category_id: cat.data.id, favorite: true } });
+  assert.equal(video.data.favorite, true);
+  assert.equal(video.data.broken_at, null);
+  assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { favorite: false, broken_at: '2026-12-07T10:00:00.000Z' } })).status, 204);
+  const row = (await call('GET', '/api/videos', { token })).data[0];
+  assert.equal(row.favorite, false);
+  assert.equal(row.broken_at, '2026-12-07T10:00:00.000Z');
+
+  // Miniatura propia: pública, solo imágenes, solo en tu carpeta.
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  assert.equal((await call('PUT', `/api/storage/thumbs/${uid}/${video.data.id}.jpg`, { token, raw: Buffer.from('hola') })).status, 415);
+  assert.equal((await call('PUT', `/api/storage/thumbs/${uid}/${video.data.id}.jpg`, { token, raw: jpeg })).status, 200);
+  assert.equal((await call('PUT', `/api/storage/thumbs/${uid}/x.jpg`, { token: other.token, raw: jpeg })).status, 403);
+  assert.equal((await fetch(`${base}/api/storage/thumbs/${uid}/${video.data.id}.jpg`)).status, 200);
+  assert.equal((await call('PATCH', `/api/videos/${video.data.id}`, { token, body: { thumbnail: `${base}/api/storage/thumbs/${uid}/${video.data.id}.jpg` } })).status, 204);
+
+  // Respaldo: privado.
+  const backup = [{ url: 'https://youtu.be/fav' }];
+  assert.equal((await call('PUT', `/api/storage/backups/${uid}/videotk-2026-12-07.json`, { token, body: backup })).status, 200);
+  assert.deepEqual((await call('GET', '/api/storage/backups', { token })).data.map((f) => f.name), ['videotk-2026-12-07.json']);
+  assert.equal((await fetch(`${base}/api/storage/backups/${uid}/videotk-2026-12-07.json`)).status, 401);
+  assert.equal((await call('GET', `/api/storage/backups/${uid}/videotk-2026-12-07.json`, { token: other.token })).status, 403);
+  assert.deepEqual((await call('GET', `/api/storage/backups/${uid}/videotk-2026-12-07.json`, { token })).data, backup);
+
+  // Lista compartida: cualquiera la lee sin sesión, sin descripciones; se puede dejar de compartir.
+  const list = await call('POST', '/api/shared_lists', { token, body: { category_id: cat.data.id } });
+  assert.equal(list.status, 201);
+  assert.equal((await call('POST', '/api/shared_lists', { token: other.token, body: { category_id: cat.data.id } })).status, 400);
+  const pub = await call('GET', `/api/shared_lists/${list.data.id}/public`);
+  assert.equal(pub.data.name, 'Recetas');
+  assert.equal(pub.data.videos.length, 1);
+  assert.equal(pub.data.videos[0].description, undefined);
+  assert.equal((await call('DELETE', `/api/shared_lists/${list.data.id}`, { token })).status, 204);
+  assert.equal((await call('GET', `/api/shared_lists/${list.data.id}/public`)).status, 404);
+});
+
 test('la web se sirve sin exponer otros archivos', async () => {
   assert.equal((await fetch(`${base}/`)).status, 200);
   const cfg = await (await fetch(`${base}/config.js`)).text();

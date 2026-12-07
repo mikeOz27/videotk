@@ -52,7 +52,7 @@
       emit(session ? (had ? 'TOKEN_REFRESHED' : 'SIGNED_IN') : 'SIGNED_OUT');
     });
 
-    async function request(method, path, { body, auth = true, raw = false, contentType } = {}) {
+    async function request(method, path, { body, auth = true, raw = false, contentType, asBlob = false } = {}) {
       const headers = {};
       if (auth) {
         const token = await accessToken();
@@ -65,6 +65,7 @@
       // Un fallo de red sale como TypeError: app.js lo trata como "revisa tu conexión".
       const response = await fetch(`${base}/api${path}`, { method, headers, body: payload });
       if (response.status === 204) return null;
+      if (asBlob && response.ok) return response.blob();
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 401 && auth) saveSession(null, 'SIGNED_OUT');
@@ -185,6 +186,7 @@
         order() { return builder; }, // el servidor ya devuelve el orden que usa la app
         single() { query.single = true; return builder; },
         eq(column, value) { query.filters[column] = value; return builder; },
+        in(column, values) { query.filters[column] = Array.isArray(values) ? values : [values]; return builder; },
         insert(values) { query.action = 'insert'; query.values = values; return builder; },
         upsert(values, options = {}) { query.action = 'upsert'; query.values = values; query.options = options; return builder; },
         update(values) { query.action = 'update'; query.values = values; return builder; },
@@ -192,10 +194,17 @@
         then(resolve, reject) { return wrap(execute()).then(resolve, reject); },
       };
 
-      function idPath() {
-        const id = query.filters.id;
+      function idPath(id = query.filters.id) {
         if (!id) throw apiError(400, 'missing_id', 'Falta el id.');
         return `/${table}/${encodeURIComponent(id)}`;
+      }
+
+      // .in('id', [...]): una petición por id (la API cambia los videos de a uno).
+      async function eachId(method, body) {
+        const ids = query.filters.id;
+        if (!Array.isArray(ids)) return request(method, idPath(), body ? { body } : {});
+        for (const id of ids) await request(method, idPath(id), body ? { body } : {});
+        return null;
       }
 
       async function execute() {
@@ -218,9 +227,9 @@
             return request('POST', '/videos/bulk', { body: { rows } });
           }
           case 'update':
-            return request('PATCH', idPath(), { body: query.values });
+            return eachId('PATCH', query.values);
           case 'delete':
-            return request('DELETE', idPath());
+            return eachId('DELETE');
           default:
             throw apiError(400, 'unsupported', 'Operación no soportada.');
         }
@@ -229,9 +238,26 @@
       return builder;
     }
 
+    // rpc('shared_list', { list_id }): la única función pública (lista compartida de solo lectura).
+    function rpc(name, params = {}) {
+      if (name !== 'shared_list') return wrap(Promise.reject(apiError(400, 'unsupported', 'Función no soportada.')));
+      return wrap(request('GET', `/shared_lists/${encodeURIComponent(params.list_id)}/public`, { auth: false }));
+    }
+
     // storage.from('avatars'): una foto por usuario, guardada en la base del servidor.
     const storage = {
-      from() {
+      from(bucket) {
+        // thumbs (miniaturas, públicas) y backups (respaldos, privados): archivos guardados en la base.
+        if (bucket !== 'avatars') {
+          const filePath = (path) => `/storage/${encodeURIComponent(bucket)}/${String(path).split('/').map(encodeURIComponent).join('/')}`;
+          return {
+            upload: (path, blob, options = {}) => wrap(request('PUT', filePath(path), { body: blob, raw: true, contentType: options.contentType || blob.type })),
+            getPublicUrl: (path) => ({ data: { publicUrl: `${base || location.origin}/api${filePath(path)}` } }),
+            remove: (paths) => wrap((async () => { for (const path of [].concat(paths)) await request('DELETE', filePath(path)); return []; })()),
+            list: (prefix) => wrap(request('GET', `/storage/${encodeURIComponent(bucket)}?prefix=${encodeURIComponent(prefix || '')}`)),
+            download: (path) => wrap(request('GET', filePath(path), { asBlob: true })),
+          };
+        }
         return {
           upload: (_path, blob, options = {}) => wrap(request('PUT', '/avatar', { body: blob, raw: true, contentType: options.contentType || blob.type })),
           getPublicUrl: (path) => ({ data: { publicUrl: `${base || location.origin}/api/avatars/${String(path).split('/').map(encodeURIComponent).join('/')}` } }),
@@ -240,7 +266,7 @@
       },
     };
 
-    return { auth, from, storage };
+    return { auth, from, storage, rpc };
   }
 
   window.VideoTkApi = { createClient };

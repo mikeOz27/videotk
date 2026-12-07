@@ -2,7 +2,10 @@
 
 const CONFIG = window.VIDEOTECA_CONFIG || {};
 const LEGACY_KEY = 'videoteca.items.v1'; // videos guardados antes de tener cuenta
-const COLUMNS = 'id,url,title,custom_title,source,thumbnail,description,category_id,position,created_at,watched_at';
+const COLUMNS = 'id,url,title,custom_title,source,thumbnail,description,category_id,position,created_at,watched_at,favorite,broken_at';
+const SORT_KEY = 'videotk.sort';
+const ONLY_KEY = 'videotk.only';
+const BACKUP_KEY = 'videotk.autoBackup';
 const WATCH_KEY = 'videotk.watchFilter';
 const PLATFORM_KEY = 'videotk.platformFilter';
 const VIEW_KEY = 'videotk.viewMode';
@@ -38,6 +41,8 @@ const ui = {
   search: $('search'), count: $('count'), list: $('list'), empty: $('empty'),
   editDialog: $('editDialog'), editForm: $('editForm'), watchFilter: $('watchFilter'), platformFilter: $('platformFilter'), editTitle: $('editTitle'), editName: $('editName'), editDesc: $('editDesc'),
   listViewBtn: $('listViewBtn'), cardsViewBtn: $('cardsViewBtn'),
+  onlyFilter: $('onlyFilter'), sortFilter: $('sortFilter'), selectBar: $('selectBar'), moveDialog: $('moveDialog'), moveCatPicker: $('moveCatPicker'),
+  statsDialog: $('statsDialog'), sharedView: $('sharedView'),
   filtersDialog: $('filtersDialog'), filterBadge: $('filterBadge'), activeFilters: $('activeFilters'), closeFilters: $('closeFilters'),
   accountDialog: $('accountDialog'), settingsDialog: $('settingsDialog'), importFile: $('importFile'),
   newDialog: $('newDialog'), notice: $('notice'),
@@ -66,6 +71,18 @@ try { const saved = localStorage.getItem(WATCH_KEY); if (saved === 'pending' || 
 // Filtro de plataforma: null = todas; si no, el id de platformOf().
 let platformFilter = null;
 try { platformFilter = localStorage.getItem(PLATFORM_KEY) || null; } catch { /* todas */ }
+// Orden de la lista: 'manual' (el de arrastrar), 'newest', 'oldest', 'title' o 'platform'.
+const SORTS = { manual: 'Mi orden', newest: 'Más recientes', oldest: 'Más antiguos', title: 'Título A-Z', platform: 'Plataforma' };
+let sortMode = 'manual';
+try { const saved = localStorage.getItem(SORT_KEY); if (saved && SORTS[saved]) sortMode = saved; } catch { /* mi orden */ }
+// "Mostrar solo": favoritos y/o links rotos.
+let onlyFav = false;
+let onlyBroken = false;
+try { const saved = JSON.parse(localStorage.getItem(ONLY_KEY) || '{}'); onlyFav = saved.fav === true; onlyBroken = saved.broken === true; } catch { /* todos */ }
+// Selección múltiple.
+let selecting = false;
+const selected = new Set();
+let lastVisible = [];
 let viewMode = 'cards';
 try { viewMode = localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'cards'; } catch { /* tarjetas */ }
 
@@ -108,7 +125,7 @@ function writeCache() {
 }
 
 function fromRow(row) {
-  return sanitizeItem({ ...row, customTitle: row.custom_title, categoryId: row.category_id, createdAt: Date.parse(row.created_at), watchedAt: row.watched_at ? Date.parse(row.watched_at) : null });
+  return sanitizeItem({ ...row, customTitle: row.custom_title, categoryId: row.category_id, createdAt: Date.parse(row.created_at), watchedAt: row.watched_at ? Date.parse(row.watched_at) : null, brokenAt: row.broken_at ? Date.parse(row.broken_at) : null });
 }
 
 function toRow(item) {
@@ -122,6 +139,7 @@ function toRow(item) {
     description: item.description,
     category_id: item.categoryId || null,
     watched_at: item.watchedAt ? new Date(item.watchedAt).toISOString() : null,
+    favorite: !!item.favorite,
   };
 }
 
@@ -234,6 +252,9 @@ function sanitizeItem(raw) {
     createdAt: Number(raw.createdAt) || Date.now(),
     // Cuándo se marcó como visto (null = por ver).
     watchedAt: Number(raw.watchedAt) > 0 ? Number(raw.watchedAt) : null,
+    favorite: raw.favorite === true,
+    // Cuándo se vio que el link ya no funciona (null = funciona o no se revisó).
+    brokenAt: Number(raw.brokenAt) > 0 ? Number(raw.brokenAt) : null,
     position: raw.position !== null && raw.position !== undefined && Number.isFinite(Number(raw.position)) ? Number(raw.position) : null,
   };
 }
@@ -490,6 +511,12 @@ function renderFilters() {
     chip(`Vistos · ${seenCount}`, watchFilter === 'seen', () => setWatchFilter('seen'), 'chip soft'),
   );
   renderPlatformFilter();
+  const brokenCount = items.filter((item) => item.brokenAt).length;
+  const favCount = items.filter((item) => item.favorite).length;
+  const only = [chip(`⭐ Favoritos · ${favCount}`, onlyFav, () => setOnly('fav', !onlyFav), 'chip soft')];
+  if (brokenCount || onlyBroken) only.push(chip(`⚠ Links rotos · ${brokenCount}`, onlyBroken, () => setOnly('broken', !onlyBroken), 'chip soft'));
+  ui.onlyFilter.replaceChildren(...only);
+  ui.sortFilter.replaceChildren(...Object.entries(SORTS).map(([key, label]) => chip(label, sortMode === key, () => setSort(key), 'chip soft')));
   renderActiveFilters();
 }
 
@@ -499,11 +526,14 @@ function renderActiveFilters() {
   const filter = currentFilter();
   if (filter !== null) active.push({ label: filter === '' ? 'Sin categoría' : catName(filter), clear: () => setFilter(null) });
   if (watchFilter !== 'all') active.push({ label: watchFilter === 'seen' ? 'Vistos' : 'Por ver', clear: () => setWatchFilter('all') });
+  if (onlyFav) active.push({ label: '⭐ Favoritos', clear: () => setOnly('fav', false) });
+  if (onlyBroken) active.push({ label: '⚠ Links rotos', clear: () => setOnly('broken', false) });
   const platform = currentPlatform();
   if (platform) {
     const found = platformCounts().find((entry) => entry.platform.id === platform);
     active.push({ label: found ? found.platform.name : platform, platform: found && found.platform, clear: () => setPlatformFilter(null) });
   }
+  if (sortMode !== 'manual') active.push({ label: `Orden: ${SORTS[sortMode]}`, clear: () => setSort('manual') });
   ui.filterBadge.hidden = !active.length;
   ui.filterBadge.textContent = String(active.length);
   $('filterBtn').classList.toggle('on', active.length > 0);
@@ -525,7 +555,12 @@ function clearFilters() {
   activeFilter = null;
   watchFilter = 'all';
   platformFilter = null;
+  onlyFav = false;
+  onlyBroken = false;
+  sortMode = 'manual';
   try {
+    localStorage.removeItem(ONLY_KEY);
+    localStorage.removeItem(SORT_KEY);
     localStorage.setItem(FILTER_KEY, 'null');
     localStorage.setItem(WATCH_KEY, 'all');
     localStorage.removeItem(PLATFORM_KEY);
@@ -572,13 +607,31 @@ function renderCatsList() {
     remove.setAttribute('aria-label', count ? `${cat.name} está en uso y no se puede borrar` : `Borrar la categoría ${cat.name}`);
     remove.title = count ? 'En uso: no se puede borrar' : 'Borrar';
     remove.addEventListener('click', () => deleteCategory(cat.id));
-    row.append(input, meta, remove);
+    const isShared = sharedLists.has(cat.id);
+    const share = el('button', isShared ? 'ghost sharebtn on' : 'ghost sharebtn');
+    share.type = 'button';
+    share.append(icon('share'));
+    share.setAttribute('aria-label', isShared ? `Copiar el link de ${cat.name}` : `Compartir ${cat.name}`);
+    share.title = isShared ? 'Compartida: copiar el link' : 'Compartir (solo lectura)';
+    share.addEventListener('click', () => shareCategory(cat));
+    row.append(input, meta, share);
+    if (isShared) {
+      const stop = el('button', 'ghost');
+      stop.type = 'button';
+      stop.append(icon('unshare'));
+      stop.setAttribute('aria-label', `Dejar de compartir ${cat.name}`);
+      stop.title = 'Dejar de compartir';
+      stop.addEventListener('click', () => unshareCategory(cat));
+      row.append(stop);
+    }
+    row.append(remove);
     return row;
   }));
 }
 
 function openCategories() {
   setCatsStatus('');
+  loadSharedLists().then(() => { if (ui.catsDialog.open) renderCatsList(); });
   ui.catAddForm.reset();
   renderCatsList();
   ui.catsDialog.showModal();
@@ -587,6 +640,7 @@ function openCategories() {
 // Vuelve a dibujar todo lo que muestra categorías después de un cambio.
 function refreshCategoryUi() {
   if (ui.catsDialog.open) renderCatsList();
+  if (ui.moveDialog.open) renderPicker(ui.moveCatPicker);
   if (ui.newDialog.open) renderPicker(ui.catPicker);
   if (ui.editDialog.open) renderPicker(ui.editCatPicker);
   render();
@@ -885,7 +939,7 @@ function parseStart(value) {
 }
 
 // Devuelve cómo reproducir el link dentro de la app, o null si el sitio no lo permite.
-function embedFor(url) {
+function embedFor(url, at = 0) {
   let u;
   try { u = new URL(url); } catch { return null; }
   const host = hostOf(url);
@@ -894,16 +948,17 @@ function embedFor(url) {
   if (ytId) {
     const start = parseStart(u.searchParams.get('t') || u.searchParams.get('start'));
     const params = new URLSearchParams({ autoplay: '1', playsinline: '1', rel: '0' });
-    if (start) params.set('start', String(start));
+    if (at || start) params.set('start', String(at || start));
     return {
       src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?${params}`,
       vertical: u.pathname.startsWith('/shorts/'),
       label: 'YouTube',
+      seek: true,
     };
   }
 
   const vimeo = host === 'vimeo.com' && u.pathname.match(/\/(\d{5,})(?:\/|$)/);
-  if (vimeo) return { src: `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1`, vertical: false, label: 'Vimeo' };
+  if (vimeo) return { src: `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1${at ? `#t=${at}s` : ''}`, vertical: false, label: 'Vimeo', seek: true };
 
   const tiktok = /(^|\.)tiktok\.com$/.test(host) && u.pathname.match(/\/video\/(\d+)/);
   if (tiktok) return { src: `https://www.tiktok.com/player/v1/${tiktok[1]}?autoplay=1`, vertical: true, label: 'TikTok' };
@@ -926,7 +981,7 @@ function openViewer(item) {
   ui.player.replaceChildren(frame);
   ui.viewerSource.replaceChildren(platformLabel(platformOf(item.url), undefined, true), ...[catName(item.categoryId), watchedLabel(item)].filter(Boolean).map((text) => ` · ${text}`));
   ui.viewerTitle.textContent = shownTitle(item);
-  ui.viewerDesc.textContent = shownDesc(item);
+  renderViewerDesc(item, embed, frame);
   ui.viewerOpen.href = item.url;
   ui.viewerOpen.textContent = `Abrir en ${embed.label}`;
   ui.viewer.showModal();
@@ -956,6 +1011,11 @@ const ICONS = {
   edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
   trash: ['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6', 'M10 11v6', 'M14 11v6'],
   check: ['M20 6 9 17l-5-5'],
+  star: ['M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9Z'],
+  share: ['M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7', 'M16 6l-4-4-4 4', 'M12 2v13'],
+  unshare: ['M18 6 6 18', 'M6 6l12 12'],
+  alert: ['M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z', 'M12 9v4', 'M12 17h.01'],
+  folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
   tag: ['M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z', 'M7.5 7.5h.01'],
 };
 
@@ -973,8 +1033,11 @@ function icon(name) {
   return svg;
 }
 
-function renderCard(item) {
-  const card = el('li', item.watchedAt ? 'card seen' : 'card');
+function renderCard(item, readOnly = false) {
+  const card = el('li', 'card');
+  card.classList.toggle('seen', !readOnly && !!item.watchedAt);
+  card.classList.toggle('broken', !readOnly && !!item.brokenAt);
+  card.classList.toggle('picked', selecting && selected.has(item.id));
   card.dataset.id = item.id;
 
   const link = el('a');
@@ -985,6 +1048,8 @@ function renderCard(item) {
   // Si el sitio se puede ver dentro de la app, abre el visor; si no, el link normal.
   link.addEventListener('click', (event) => {
     if (sorter.justDropped()) { event.preventDefault(); return; }
+    // Seleccionando: tocar la tarjeta la marca o desmarca.
+    if (selecting && !readOnly) { event.preventDefault(); toggleSelected(item.id); return; }
     if (openViewer(item)) event.preventDefault();
   });
 
@@ -997,10 +1062,21 @@ function renderCard(item) {
   const placeholder = el('span', 'ph');
   placeholder.append(el('span', 'phplay'));
   thumb.append(img, placeholder);
-  if (item.watchedAt) {
+  if (item.watchedAt && !readOnly) {
     const badge = el('span', 'seenbadge');
     badge.append(icon('check'), 'Visto');
     thumb.append(badge);
+  }
+  if (item.brokenAt && !readOnly) {
+    const badge = el('span', 'brokenbadge');
+    badge.append(icon('alert'), 'Link roto');
+    badge.title = 'Al revisarlo, el link no respondió: puede que lo hayan borrado o que sea privado.';
+    thumb.append(badge);
+  }
+  if (selecting && !readOnly) {
+    const box = el('span', 'selcheck');
+    if (selected.has(item.id)) box.append(icon('check'));
+    thumb.append(box);
   }
   setThumb(img, placeholder, item.thumbnail, item.url);
 
@@ -1014,8 +1090,16 @@ function renderCard(item) {
   card.append(link);
 
   if (shownDesc(item)) card.append(el('p', 'desc', shownDesc(item)));
+  if (readOnly) return card;
 
   const actions = el('div', 'cardactions');
+  const fav = el('button', item.favorite ? 'ghost favbtn on' : 'ghost favbtn');
+  fav.type = 'button';
+  fav.append(icon('star'));
+  fav.setAttribute('aria-pressed', String(!!item.favorite));
+  fav.setAttribute('aria-label', item.favorite ? 'Quitar de favoritos' : 'Marcar como favorito');
+  fav.title = item.favorite ? 'Quitar de favoritos' : 'Favorito';
+  fav.addEventListener('click', () => toggleFavorite(item.id));
   const seen = el('button', item.watchedAt ? 'ghost seenbtn on' : 'ghost seenbtn');
   seen.type = 'button';
   seen.append(icon('check'));
@@ -1035,7 +1119,7 @@ function renderCard(item) {
   remove.setAttribute('aria-label', 'Eliminar');
   remove.title = 'Eliminar';
   remove.addEventListener('click', () => removeItem(item.id));
-  actions.append(seen, edit, remove);
+  actions.append(fav, seen, edit, remove);
   card.append(actions);
   return card;
 }
@@ -1049,13 +1133,18 @@ function render() {
   ui.cardsViewBtn.setAttribute('aria-pressed', String(viewMode === 'cards'));
   const filter = currentFilter();
   const query = ui.search.value.trim().toLowerCase();
-  const visible = items.filter((item) =>
+  const visible = sortItems(items.filter((item) =>
     (filter === null || (filter === '' ? !catById(item.categoryId) : item.categoryId === filter))
     && (watchFilter === 'all' || (watchFilter === 'seen') === !!item.watchedAt)
+    && (!onlyFav || item.favorite)
+    && (!onlyBroken || item.brokenAt)
     && (!currentPlatform() || platformOf(item.url).id === currentPlatform())
-    && (!query || `${item.customTitle} ${item.title} ${item.description} ${catName(item.categoryId)} ${platformOf(item.url).name} ${item.url}`.toLowerCase().includes(query)));
+    && (!query || `${item.customTitle} ${item.title} ${item.description} ${catName(item.categoryId)} ${platformOf(item.url).name} ${item.url}`.toLowerCase().includes(query))));
 
-  ui.list.replaceChildren(...visible.map(renderCard));
+  lastVisible = visible;
+  ui.list.classList.toggle('selecting', selecting);
+  ui.list.replaceChildren(...visible.map((item) => renderCard(item)));
+  renderSelectBar();
   const total = items.length === 1 ? '1 video' : `${items.length} videos`;
   const pending = items.filter((item) => !item.watchedAt).length;
   const summary = visible.length === items.length ? total : `${visible.length} de ${total}`;
@@ -1065,12 +1154,14 @@ function render() {
   ui.empty.textContent = !items.length ? 'Pulsa «+ Nuevo» para guardar tu primer video.'
     : query ? 'Ningún video coincide con la búsqueda.'
     : currentPlatform() && !items.some((item) => platformOf(item.url).id === currentPlatform()) ? 'No hay videos de esa plataforma.'
+    : onlyBroken ? 'No hay links rotos aquí. Revísalos desde Configuración → Revisar videos.'
+    : onlyFav ? 'Todavía no tienes favoritos aquí. Toca la ⭐ de un video.'
     : watchFilter === 'pending' ? '¡Al día! No tienes videos por ver aquí.'
     : watchFilter === 'seen' ? 'Todavía no marcaste ningún video como visto aquí.'
     : 'No hay videos en esta categoría.';
   let hintSeen = false;
   try { hintSeen = localStorage.getItem(SORT_HINT_KEY) === 'visto'; } catch { /* se muestra */ }
-  $('sortHint').hidden = hintSeen || visible.length < 2;
+  $('sortHint').hidden = hintSeen || visible.length < 2 || !canSort();
 }
 
 /* ---------- Ordenar: mantener presionada una tarjeta y arrastrarla ---------- */
@@ -1216,7 +1307,7 @@ const sorter = (() => {
 
   // Ratón: también empieza a arrastrar si se mueve con el botón apretado.
   ui.list.addEventListener('pointerdown', (event) => {
-    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !canSort()) return;
     const card = event.target.closest('.card');
     if (!card || event.target.closest('button')) return;
     press(card, event.clientX, event.clientY, true);
@@ -1238,7 +1329,7 @@ const sorter = (() => {
 
   // Dedo: hay que mantener presionado; si se mueve antes, es un scroll normal.
   ui.list.addEventListener('touchstart', (event) => {
-    if (event.touches.length !== 1) { cancelPending(); return; }
+    if (event.touches.length !== 1 || !canSort()) { cancelPending(); return; }
     const card = event.target.closest('.card');
     if (!card || event.target.closest('button')) return;
     const t = event.touches[0];
@@ -1367,6 +1458,7 @@ async function removeItem(id) {
   if (!ok) return;
   const { error } = await run(db.from('videos').delete().eq('id', id));
   if (error) return notify('No se pudo borrar. Revisa tu conexión.', true);
+  removeThumbFiles([item]);
   items = items.filter((entry) => entry.id !== id);
   writeCache();
   render();
@@ -1381,6 +1473,8 @@ function openEditor(id) {
   ui.editName.placeholder = item.title || 'Título del video';
   setPicker(ui.editCatPicker, item.categoryId);
   ui.editDesc.value = item.description;
+  setThumbStatus('');
+  paintEditThumb(item);
   ui.editDialog.showModal();
 }
 
@@ -1428,6 +1522,7 @@ ui.form.addEventListener('submit', async (event) => {
   if (filter !== null && filter !== saved.categoryId) setFilter(saved.categoryId || null);
   notify(meta.title ? 'Video guardado.' : 'Guardado sin preview: este sitio no la ofrece.');
   render();
+  if (saved.thumbnail && !isStableThumb(saved.thumbnail)) saveThumbFrom(saved, saved.thumbnail).catch(() => {});
 });
 
 $('newBtn').addEventListener('click', openComposer);
@@ -1664,6 +1759,7 @@ async function enterApp() {
   showView(true);
   await loadItems();
   await migrateLegacy();
+  maybeAutoBackup();
   if (sharedPending) {
     openComposer();
     ui.url.value = normalizeUrl(sharedPending) || sharedPending;
@@ -2130,6 +2226,649 @@ passwordForm.addEventListener('submit', async (event) => {
   notify('Contraseña cambiada. Úsala la próxima vez que entres.');
 });
 
+/* ---------- Orden, favoritos y "mostrar solo" ---------- */
+
+function canSort() {
+  return sortMode === 'manual' && !selecting;
+}
+
+function sortItems(list) {
+  const byTitle = (a, b) => shownTitle(a).localeCompare(shownTitle(b), 'es', { sensitivity: 'base', numeric: true });
+  const compare = {
+    newest: (a, b) => b.createdAt - a.createdAt,
+    oldest: (a, b) => a.createdAt - b.createdAt,
+    title: byTitle,
+    platform: (a, b) => platformOf(a.url).name.localeCompare(platformOf(b.url).name, 'es') || byTitle(a, b),
+  }[sortMode];
+  return compare ? [...list].sort(compare) : list;
+}
+
+function setSort(value) {
+  sortMode = SORTS[value] ? value : 'manual';
+  try { localStorage.setItem(SORT_KEY, sortMode); } catch { /* no es grave */ }
+  render();
+}
+
+function setOnly(kind, on) {
+  if (kind === 'fav') onlyFav = on;
+  if (kind === 'broken') onlyBroken = on;
+  try { localStorage.setItem(ONLY_KEY, JSON.stringify({ fav: onlyFav, broken: onlyBroken })); } catch { /* no es grave */ }
+  render();
+}
+
+async function toggleFavorite(id) {
+  const item = items.find((entry) => entry.id === id);
+  if (!item) return;
+  const favorite = !item.favorite;
+  const { error } = await run(db.from('videos').update({ favorite }).eq('id', id));
+  if (error) return notify('No se pudo guardar el cambio. Revisa tu conexión.', true);
+  item.favorite = favorite;
+  writeCache();
+  render();
+}
+
+/* ---------- Selección múltiple ---------- */
+
+function setSelecting(on) {
+  selecting = on;
+  selected.clear();
+  render();
+}
+
+function toggleSelected(id) {
+  if (selected.has(id)) selected.delete(id); else selected.add(id);
+  render();
+}
+
+function selectedItems() {
+  return items.filter((item) => selected.has(item.id));
+}
+
+function renderSelectBar() {
+  ui.selectBar.hidden = !selecting;
+  $('newBtn').hidden = selecting;
+  $('selectBtn').classList.toggle('on', selecting);
+  $('selectBtn').setAttribute('aria-pressed', String(selecting));
+  if (!selecting) return;
+  const picked = selectedItems();
+  $('selectCount').textContent = picked.length === 1 ? '1 seleccionado' : `${picked.length} seleccionados`;
+  const allVisible = lastVisible.length > 0 && lastVisible.every((item) => selected.has(item.id));
+  $('selAll').textContent = allVisible ? 'Ninguno' : 'Todos';
+  const allSeen = picked.length > 0 && picked.every((item) => item.watchedAt);
+  const allFav = picked.length > 0 && picked.every((item) => item.favorite);
+  $('selSeen').title = allSeen ? 'Quitar de vistos' : 'Marcar como vistos';
+  $('selSeen').setAttribute('aria-label', $('selSeen').title);
+  $('selFav').title = allFav ? 'Quitar de favoritos' : 'Marcar como favoritos';
+  $('selFav').setAttribute('aria-label', $('selFav').title);
+  for (const id of ['selCat', 'selSeen', 'selFav', 'selDelete']) $(id).disabled = !picked.length;
+}
+
+// Cambia varios videos de una vez (una sola consulta).
+async function updateMany(list, values) {
+  const ids = list.map((item) => item.id);
+  if (!ids.length) return true;
+  const { error } = await run(db.from('videos').update(values).in('id', ids));
+  if (error) { notify('No se pudo guardar el cambio. Revisa tu conexión.', true); return false; }
+  return true;
+}
+
+async function bulkToggle(field) {
+  const picked = selectedItems();
+  if (!picked.length) return;
+  if (field === 'seen') {
+    const unmark = picked.every((item) => item.watchedAt);
+    const watchedAt = unmark ? null : Date.now();
+    if (!(await updateMany(picked, { watched_at: watchedAt ? new Date(watchedAt).toISOString() : null }))) return;
+    for (const item of picked) item.watchedAt = watchedAt;
+    notify(unmark ? `${picked.length} quitados de vistos.` : `${picked.length} marcados como vistos.`);
+  } else {
+    const favorite = !picked.every((item) => item.favorite);
+    if (!(await updateMany(picked, { favorite }))) return;
+    for (const item of picked) item.favorite = favorite;
+    notify(favorite ? `${picked.length} marcados como favoritos.` : `${picked.length} quitados de favoritos.`);
+  }
+  writeCache();
+  render();
+}
+
+function openMoveDialog() {
+  const picked = selectedItems();
+  if (!picked.length) return;
+  $('moveHint').textContent = picked.length === 1 ? 'Elige la categoría para 1 video.' : `Elige la categoría para ${picked.length} videos.`;
+  ui.moveCatPicker.dataset.adding = '';
+  setPicker(ui.moveCatPicker, '');
+  ui.moveDialog.showModal();
+}
+
+async function confirmMove() {
+  const picked = selectedItems();
+  const categoryId = pickerValue(ui.moveCatPicker);
+  ui.moveDialog.close();
+  if (!(await updateMany(picked, { category_id: categoryId || null }))) return;
+  for (const item of picked) item.categoryId = categoryId;
+  notify(`${picked.length === 1 ? '1 video movido' : `${picked.length} videos movidos`} a «${categoryId ? catName(categoryId) : 'Sin categoría'}».`);
+  writeCache();
+  render();
+}
+
+async function bulkDelete() {
+  const picked = selectedItems();
+  if (!picked.length) return;
+  const ok = await askConfirm({
+    title: picked.length === 1 ? '¿Eliminar 1 video?' : `¿Eliminar ${picked.length} videos?`,
+    text: 'No se puede deshacer.',
+    confirmText: 'Sí, eliminar',
+    danger: true,
+  });
+  if (!ok) return;
+  const { error } = await run(db.from('videos').delete().in('id', picked.map((item) => item.id)));
+  if (error) return notify('No se pudo borrar. Revisa tu conexión.', true);
+  removeThumbFiles(picked);
+  const gone = new Set(picked.map((item) => item.id));
+  items = items.filter((item) => !gone.has(item.id));
+  selected.clear();
+  notify(gone.size === 1 ? 'Video eliminado.' : `${gone.size} videos eliminados.`);
+  writeCache();
+  render();
+}
+
+$('selectBtn').addEventListener('click', () => setSelecting(!selecting));
+$('selClose').addEventListener('click', () => setSelecting(false));
+$('selAll').addEventListener('click', () => {
+  const allVisible = lastVisible.length > 0 && lastVisible.every((item) => selected.has(item.id));
+  for (const item of lastVisible) { if (allVisible) selected.delete(item.id); else selected.add(item.id); }
+  render();
+});
+$('selCat').append(icon('folder'));
+$('selSeen').append(icon('check'));
+$('selFav').append(icon('star'));
+$('selDelete').append(icon('trash'));
+$('selCat').addEventListener('click', openMoveDialog);
+$('selSeen').addEventListener('click', () => bulkToggle('seen'));
+$('selFav').addEventListener('click', () => bulkToggle('fav'));
+$('selDelete').addEventListener('click', bulkDelete);
+$('cancelMove').addEventListener('click', () => ui.moveDialog.close());
+$('confirmMove').addEventListener('click', confirmMove);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && selecting && !document.querySelector('dialog[open]')) setSelecting(false);
+});
+
+/* ---------- Miniaturas: la del video (copiada para que no caduque) o una propia ---------- */
+
+// Las de YouTube no caducan; las que ya están en la carpeta "thumbs" de la cuenta, tampoco.
+function isStableThumb(src) {
+  return /^https:\/\/i\.ytimg\.com\//.test(src || '') || /\/thumbs\//.test(src || '');
+}
+
+function thumbPath(item) {
+  return `${user.id}/${item.id}.jpg`;
+}
+
+async function fetchWithTimeout(url, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { signal: controller.signal, referrerPolicy: 'no-referrer' });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Descarga la imagen a través de images.weserv.nl (gratis, permite leerla desde la app)
+// y de paso la achica a 640 px como máximo.
+async function downloadImage(src) {
+  const proxy = `https://images.weserv.nl/?url=${encodeURIComponent(src)}&w=640&h=640&fit=inside&output=jpg&q=80`;
+  const response = await fetchWithTimeout(proxy, 20000);
+  if (!response.ok) throw new Error('imagen');
+  const blob = await response.blob();
+  if (!blob.size || !/^image\//.test(blob.type)) throw new Error('imagen');
+  return blob;
+}
+
+// Achica una imagen elegida por el usuario (máx. 640 px, sin recortar) y la pasa a JPEG.
+async function fitImage(file, max = 640) {
+  let source;
+  try {
+    source = await createImageBitmap(file);
+  } catch {
+    source = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const scale = Math.min(1, max / Math.max(source.width, source.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(source.width * scale));
+  canvas.height = Math.max(1, Math.round(source.height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (source.close) source.close();
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('imagen'))), 'image/jpeg', 0.82));
+}
+
+// Sube la imagen a la carpeta de la cuenta y la deja como miniatura del video.
+async function storeThumb(item, blob) {
+  const path = thumbPath(item);
+  const { error: upError } = await run(db.storage.from('thumbs').upload(path, blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '31536000' }));
+  if (upError) throw upError;
+  const { data } = db.storage.from('thumbs').getPublicUrl(path);
+  await setThumbnail(item, `${data.publicUrl}?v=${Date.now()}`);
+}
+
+async function setThumbnail(item, thumbnail) {
+  const { error } = await run(db.from('videos').update({ thumbnail }).eq('id', item.id));
+  if (error) throw error;
+  item.thumbnail = thumbnail;
+  writeCache();
+  render();
+  if (ui.editDialog.open && editingId === item.id) paintEditThumb(item);
+}
+
+// src = imagen del video (puede caducar): se copia a la cuenta. Las de YouTube se guardan tal cual.
+async function saveThumbFrom(item, src) {
+  if (isStableThumb(src)) return setThumbnail(item, src);
+  return storeThumb(item, await downloadImage(src));
+}
+
+function removeThumbFiles(list) {
+  const paths = list.filter((item) => /\/thumbs\//.test(item.thumbnail || '')).map(thumbPath);
+  if (paths.length) run(db.storage.from('thumbs').remove(paths)).catch(() => {});
+}
+
+function setThumbStatus(message, isError = false) {
+  $('thumbStatus').textContent = message;
+  $('thumbStatus').classList.toggle('error', isError);
+}
+
+function paintEditThumb(item) {
+  setThumb($('editThumbImg'), $('editThumbPh'), item.thumbnail, item.url);
+}
+
+$('thumbUploadBtn').addEventListener('click', () => $('thumbFile').click());
+$('thumbFile').addEventListener('change', async () => {
+  const [file] = $('thumbFile').files;
+  $('thumbFile').value = '';
+  const item = items.find((entry) => entry.id === editingId);
+  if (!file || !item) return;
+  if (!file.type.startsWith('image/')) return setThumbStatus('Elige una imagen (foto o captura).', true);
+  $('thumbUploadBtn').disabled = true;
+  setThumbStatus('Subiendo imagen…');
+  try {
+    await storeThumb(item, await fitImage(file));
+    setThumbStatus('Miniatura actualizada.');
+  } catch (error) {
+    setThumbStatus(error && error.message === 'imagen' ? 'No se pudo leer esa imagen. Prueba con otra.' : 'No se pudo subir la imagen. Revisa tu conexión.', true);
+  } finally {
+    $('thumbUploadBtn').disabled = false;
+  }
+});
+
+$('thumbFetchBtn').addEventListener('click', async () => {
+  const item = items.find((entry) => entry.id === editingId);
+  if (!item) return;
+  $('thumbFetchBtn').disabled = true;
+  setThumbStatus('Buscando la imagen del video…');
+  try {
+    const meta = await fetchMetadata(item.url);
+    if (!meta.thumbnail) { setThumbStatus('Este sitio no entrega una imagen. Puedes subir una tuya.', true); return; }
+    await saveThumbFrom(item, meta.thumbnail);
+    setThumbStatus('Miniatura actualizada.');
+  } catch {
+    setThumbStatus('No se pudo traer la imagen. Prueba más tarde o sube una tuya.', true);
+  } finally {
+    $('thumbFetchBtn').disabled = false;
+  }
+});
+
+/* ---------- Notas con minuto: "1:23" en la descripción salta a ese momento ---------- */
+
+const TIME_RE = /(^|[^\d:])((?:(\d{1,2}):)?([0-5]?\d):([0-5]\d))(?![\d:])/g;
+
+function renderViewerDesc(item, embed, frame) {
+  const text = shownDesc(item);
+  const box = ui.viewerDesc;
+  box.replaceChildren();
+  if (!text) return;
+  if (!embed.seek) { box.textContent = text; return; }
+  let last = 0;
+  for (const match of text.matchAll(TIME_RE)) {
+    const start = match.index + match[1].length;
+    const seconds = Number(match[3] || 0) * 3600 + Number(match[4]) * 60 + Number(match[5]);
+    box.append(text.slice(last, start));
+    const jump = el('button', 'timelink', match[2]);
+    jump.type = 'button';
+    jump.title = `Ir al ${match[2]}`;
+    jump.addEventListener('click', () => { frame.src = embedFor(item.url, seconds).src; });
+    box.append(jump);
+    last = start + match[2].length;
+  }
+  box.append(text.slice(last));
+}
+
+/* ---------- Estadísticas ---------- */
+
+function statBar(label, value, total, extra = '') {
+  const row = el('div', 'statrow');
+  const head = el('div', 'stathead');
+  head.append(el('span', 'statlabel', label), el('span', 'statvalue', extra || String(value)));
+  const bar = el('div', 'statbar');
+  const fill = el('span');
+  fill.style.width = `${total ? Math.round((value / total) * 100) : 0}%`;
+  bar.append(fill);
+  row.append(head, bar);
+  return row;
+}
+
+function openStats() {
+  const total = items.length;
+  const seen = items.filter((item) => item.watchedAt).length;
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const seenMonth = items.filter((item) => item.watchedAt >= monthStart).length;
+  const addedMonth = items.filter((item) => item.createdAt >= monthStart).length;
+  const favs = items.filter((item) => item.favorite).length;
+  const broken = items.filter((item) => item.brokenAt).length;
+
+  const tiles = el('div', 'stattiles');
+  const tile = (value, label) => { const t = el('div', 'stattile'); t.append(el('b', '', String(value)), el('span', '', label)); return t; };
+  tiles.append(tile(total, 'videos'), tile(total - seen, 'por ver'), tile(seenMonth, 'vistos este mes'), tile(addedMonth, 'guardados este mes'), tile(favs, 'favoritos'));
+  if (broken) tiles.append(tile(broken, 'links rotos'));
+
+  const nodes = [tiles];
+  nodes.push(el('h3', 'stattitle', 'Avance'));
+  nodes.push(statBar('Vistos', seen, total, `${seen} de ${total}`));
+
+  const platforms = platformCounts();
+  if (platforms.length) {
+    nodes.push(el('h3', 'stattitle', 'Por plataforma'));
+    for (const { platform, count } of platforms) nodes.push(statBar(platform.name, count, total));
+  }
+  if (cats.length) {
+    nodes.push(el('h3', 'stattitle', 'Por categoría (vistos)'));
+    for (const cat of cats) {
+      const inCat = items.filter((item) => item.categoryId === cat.id);
+      const seenIn = inCat.filter((item) => item.watchedAt).length;
+      nodes.push(statBar(cat.name, seenIn, inCat.length, `${seenIn} de ${inCat.length}`));
+    }
+  }
+  $('statsBody').replaceChildren(...nodes);
+  if (ui.accountDialog.open) ui.accountDialog.close();
+  ui.statsDialog.showModal();
+}
+
+$('statsBtn').addEventListener('click', openStats);
+$('closeStats').addEventListener('click', () => ui.statsDialog.close());
+
+/* ---------- Compartir una categoría (link de solo lectura) ---------- */
+
+let sharedLists = new Map(); // categoryId → id de la lista compartida
+
+async function loadSharedLists() {
+  const { data, error } = await run(db.from('shared_lists').select('id,category_id'));
+  if (!error && Array.isArray(data)) sharedLists = new Map(data.map((row) => [row.category_id, row.id]));
+}
+
+function sharedLink(id) {
+  return `${APP_URL.split('?')[0].split('#')[0]}?lista=${id}`;
+}
+
+async function shareCategory(cat) {
+  let id = sharedLists.get(cat.id);
+  if (!id) {
+    const { data, error } = await run(db.from('shared_lists').insert({ user_id: user.id, category_id: cat.id }).select('id,category_id').single());
+    if (error || !data) return setCatsStatus('No se pudo crear el link. Revisa tu conexión.', true);
+    id = data.id;
+    sharedLists.set(cat.id, id);
+    renderCatsList();
+  }
+  const link = sharedLink(id);
+  if (navigator.share && !IS_NATIVE) {
+    try { await navigator.share({ title: `VideoTk · ${cat.name}`, url: link }); return; } catch (error) { if (error && error.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    setCatsStatus(`Link de «${cat.name}» copiado. Quien lo abra verá sus videos (sin tus descripciones) y no podrá cambiar nada.`);
+  } catch {
+    setCatsStatus(`Link de «${cat.name}»: ${link}`);
+  }
+}
+
+async function unshareCategory(cat) {
+  const id = sharedLists.get(cat.id);
+  if (!id) return;
+  const { error } = await run(db.from('shared_lists').delete().eq('id', id));
+  if (error) return setCatsStatus('No se pudo dejar de compartir. Revisa tu conexión.', true);
+  sharedLists.delete(cat.id);
+  setCatsStatus(`«${cat.name}» ya no se comparte: el link dejó de funcionar.`);
+  renderCatsList();
+}
+
+// Página pública de una lista compartida.
+async function openSharedView(id) {
+  ui.authView.hidden = true;
+  ui.appView.hidden = true;
+  ui.sharedView.hidden = false;
+  $('sharedOpenApp').href = location.pathname;
+  $('sharedName').textContent = 'Cargando…';
+  const { data, error } = await run(db.rpc('shared_list', { list_id: id }));
+  const list = !error && data && Array.isArray(data.videos) ? data : null;
+  if (!list) {
+    $('sharedName').textContent = 'Esta lista ya no existe';
+    $('sharedSubtitle').textContent = 'Puede que la hayan dejado de compartir.';
+    return;
+  }
+  document.title = `${list.name} · VideoTk`;
+  $('sharedName').textContent = list.name;
+  const videos = list.videos.map((row) => sanitizeItem({ ...row, customTitle: row.custom_title, createdAt: Date.parse(row.created_at) })).filter(Boolean);
+  $('sharedSubtitle').textContent = `Lista compartida · ${videos.length === 1 ? '1 video' : `${videos.length} videos`}`;
+  $('sharedList').classList.toggle('list-mode', viewMode === 'list');
+  $('sharedList').replaceChildren(...videos.map((item) => renderCard(item, true)));
+  $('sharedEmpty').hidden = videos.length > 0;
+  $('sharedEmpty').textContent = 'Esta lista todavía no tiene videos.';
+}
+
+/* ---------- Revisar videos: miniaturas que faltan o caducaron y links rotos ---------- */
+
+const CHECK_EVERY = 30 * 86400000; // cada video se vuelve a revisar como mucho una vez al mes
+let checking = false;
+
+function checkedKey() {
+  return `videotk.checked.${user ? user.id : ''}`;
+}
+
+function readChecked() {
+  try { return JSON.parse(localStorage.getItem(checkedKey()) || '{}') || {}; } catch { return {}; }
+}
+
+function setCheckStatus(message, isError = false) {
+  $('checkStatus').textContent = message;
+  $('checkStatus').classList.toggle('error', isError);
+}
+
+// { ok, broken, image, limited }
+async function probeVideo(item) {
+  if (youtubeId(item.url)) {
+    const data = await getJson(`https://noembed.com/embed?url=${encodeURIComponent(item.url)}`, 10000);
+    return { ok: !data.error, broken: !!data.error, image: '' };
+  }
+  const response = await fetchWithTimeout(`https://api.microlink.io/?url=${encodeURIComponent(item.url)}`, 20000);
+  if (response.status === 429) return { limited: true };
+  const json = await response.json().catch(() => ({}));
+  if (json.code === 'ERATE' || json.code === 'ERATELIMIT') return { limited: true };
+  if (json.status !== 'success') {
+    const transient = /TIMEOUT|RATE|EPROXY|EINVALURL/i.test(json.code || '');
+    return { ok: false, broken: !transient, image: '' };
+  }
+  const data = json.data || {};
+  return { ok: true, broken: false, image: safeHttpUrl(data.image && data.image.url) };
+}
+
+async function checkVideos() {
+  if (checking) return;
+  checking = true;
+  $('checkVideosBtn').disabled = true;
+  const checked = readChecked();
+  const now = Date.now();
+  // Primero los que no tienen miniatura buena; luego los que no se revisan hace un mes.
+  const needsThumb = (item) => !item.thumbnail || !isStableThumb(item.thumbnail);
+  const queue = items
+    .filter((item) => needsThumb(item) || !(checked[item.id] > now - CHECK_EVERY))
+    .sort((a, b) => Number(needsThumb(b)) - Number(needsThumb(a)));
+  let done = 0;
+  let thumbs = 0;
+  let broken = 0;
+  let limited = false;
+  try {
+    for (const item of queue) {
+      setCheckStatus(`Revisando ${done + 1} de ${queue.length}…`);
+      let result;
+      try { result = await probeVideo(item); } catch { result = { ok: false, broken: false, image: '' }; }
+      if (result.limited) { limited = true; break; }
+      const brokenAt = result.broken ? (item.brokenAt || now) : (result.ok ? null : item.brokenAt);
+      if ((brokenAt || null) !== (item.brokenAt || null)) {
+        const { error } = await run(db.from('videos').update({ broken_at: brokenAt ? new Date(brokenAt).toISOString() : null }).eq('id', item.id));
+        if (!error) item.brokenAt = brokenAt;
+      }
+      if (item.brokenAt) broken += 1;
+      if (needsThumb(item)) {
+        const yt = youtubeId(item.url);
+        const src = yt ? `https://i.ytimg.com/vi/${encodeURIComponent(yt)}/hqdefault.jpg` : result.image;
+        if (src) {
+          try { await saveThumbFrom(item, src); thumbs += 1; } catch { /* se intenta otro día */ }
+        }
+      }
+      if (result.ok || result.broken) checked[item.id] = now;
+      done += 1;
+    }
+  } finally {
+    try { localStorage.setItem(checkedKey(), JSON.stringify(checked)); } catch { /* no es grave */ }
+    writeCache();
+    render();
+    checking = false;
+    $('checkVideosBtn').disabled = false;
+  }
+  const summary = [`${done} revisados`, `${thumbs} miniaturas nuevas`, broken ? `${broken} links rotos (filtra «⚠ Links rotos» para verlos)` : 'ningún link roto'].join(' · ');
+  if (!queue.length) setCheckStatus('Todo al día: no hay nada que revisar por ahora.');
+  else if (limited) setCheckStatus(`${summary}. Se alcanzó el límite diario del servicio gratuito: vuelve a tocar «Revisar ahora» mañana y seguirá donde quedó.`);
+  else setCheckStatus(`Listo: ${summary}.`);
+}
+
+$('checkVideosBtn').addEventListener('click', checkVideos);
+
+/* ---------- Respaldo automático semanal (carpeta privada "backups" de la cuenta) ---------- */
+
+const BACKUP_EVERY = 7 * 86400000;
+const BACKUPS_KEPT = 8;
+
+function autoBackupOn() {
+  try { return localStorage.getItem(BACKUP_KEY) === '1'; } catch { return false; }
+}
+
+function backupData() {
+  return items.map(({ categoryName, ...item }) => ({ ...item, categoryName: catName(item.categoryId) }));
+}
+
+async function listBackups() {
+  const { data, error } = await run(db.storage.from('backups').list(user.id, { limit: 100, sortBy: { column: 'name', order: 'desc' } }));
+  if (error || !Array.isArray(data)) return null;
+  return data.map((file) => file.name).filter((name) => /^videotk-\d{4}-\d{2}-\d{2}\.json$/.test(name)).sort().reverse();
+}
+
+async function makeBackup() {
+  const name = `videotk-${new Date().toISOString().slice(0, 10)}.json`;
+  const blob = new Blob([JSON.stringify(backupData())], { type: 'application/json' });
+  const { error } = await run(db.storage.from('backups').upload(`${user.id}/${name}`, blob, { upsert: true, contentType: 'application/json' }));
+  if (error) throw error;
+  const names = await listBackups();
+  if (names && names.length > BACKUPS_KEPT) {
+    await run(db.storage.from('backups').remove(names.slice(BACKUPS_KEPT).map((old) => `${user.id}/${old}`)));
+  }
+  return name;
+}
+
+async function maybeAutoBackup() {
+  if (!autoBackupOn() || !user || !items.length) return;
+  const names = await listBackups();
+  if (!names) return;
+  const last = names[0] ? Date.parse(names[0].slice(8, 18)) : 0;
+  if (Date.now() - last < BACKUP_EVERY) return;
+  try { await makeBackup(); } catch { /* se intenta la próxima vez que se abra la app */ }
+}
+
+function backupLabel(name) {
+  const date = new Date(`${name.slice(8, 18)}T12:00:00`);
+  return date.toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+async function restoreBackup(name) {
+  const ok = await askConfirm({
+    title: '¿Restaurar este respaldo?',
+    text: `Del ${backupLabel(name)}. Se añaden los videos que falten; los que ya tienes no se tocan.`,
+    confirmText: 'Restaurar',
+  });
+  if (!ok) return;
+  const { data, error } = await run(db.storage.from('backups').download(`${user.id}/${name}`));
+  if (error || !data) return notify('No se pudo leer el respaldo. Revisa tu conexión.', true);
+  try {
+    const list = JSON.parse(await data.text());
+    const added = await uploadItems((Array.isArray(list) ? list : []).map(sanitizeItem));
+    notify(`Respaldo restaurado. Videos añadidos: ${added}.`);
+  } catch {
+    notify('No se pudo restaurar ese respaldo.', true);
+  }
+}
+
+async function renderBackups() {
+  $('autoBackup').checked = autoBackupOn();
+  const box = $('backupList');
+  box.replaceChildren();
+  $('backupInfo').textContent = 'Buscando respaldos…';
+  const names = await listBackups();
+  if (!names) { $('backupInfo').textContent = 'No se pudieron ver los respaldos (revisa tu conexión).'; return; }
+  $('backupInfo').textContent = names.length
+    ? `Último respaldo: ${backupLabel(names[0])}. Se guardan los últimos ${BACKUPS_KEPT}.`
+    : (autoBackupOn() ? 'Todavía no hay respaldos: se hará uno ahora.' : 'Actívalo y cada semana se guardará una copia de tus videos en tu cuenta.');
+  const now = el('button', 'ghost small', 'Hacer un respaldo ahora');
+  now.type = 'button';
+  now.addEventListener('click', async () => {
+    now.disabled = true;
+    try { await makeBackup(); notify('Respaldo guardado en tu cuenta.'); } catch { notify('No se pudo guardar el respaldo. Revisa tu conexión.', true); }
+    renderBackups();
+  });
+  const rows = names.map((name) => {
+    const row = el('div', 'backuprow');
+    const restore = el('button', 'linkbtn subtle', 'Restaurar');
+    restore.type = 'button';
+    restore.addEventListener('click', () => { ui.settingsDialog.close(); restoreBackup(name); });
+    row.append(el('span', '', backupLabel(name)), restore);
+    return row;
+  });
+  box.append(...rows, now);
+}
+
+$('autoBackup').addEventListener('change', async () => {
+  try { localStorage.setItem(BACKUP_KEY, $('autoBackup').checked ? '1' : '0'); } catch { /* no es grave */ }
+  if ($('autoBackup').checked) await maybeAutoBackup();
+  renderBackups();
+});
+$('settingsBtn').addEventListener('click', () => { setCheckStatus(''); if (user) renderBackups(); });
+
+/* ---------- Compartir desde otras apps (Android) ---------- */
+
+// La app de Android llama a esto cuando se comparte un link con VideoTk y la app ya estaba abierta.
+window.videotkShared = (text) => {
+  const shared = String(text || '').trim();
+  if (!shared) return;
+  if (!user) { sharedPending = shared; return; }
+  if (selecting) setSelecting(false);
+  document.querySelectorAll('dialog[open]').forEach((dialog) => { if (dialog !== ui.newDialog) dialog.close(); });
+  if (!ui.newDialog.open) openComposer();
+  ui.url.value = normalizeUrl(shared) || shared;
+  requestPreview();
+};
+
 /* ---------- Inicio ---------- */
 
 // Android puede abrir la app desde el menú Compartir con el link en la URL.
@@ -2165,6 +2904,9 @@ async function init() {
   db = USE_API
     ? window.VideoTkApi.createClient(CONFIG.apiUrl)
     : window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
+  // ?lista=<id>: lista compartida de solo lectura, sin iniciar sesión.
+  const listId = new URLSearchParams(location.search).get('lista');
+  if (listId && UUID.test(listId)) { await openSharedView(listId); return; }
   // setTimeout: Supabase recomienda no llamar a la base de datos dentro de este aviso.
   db.auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY') setRecovering(true);

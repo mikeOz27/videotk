@@ -1188,3 +1188,117 @@ html.show-intro:not(.intro-out) .auth * { animation-play-state: paused !importan
 .fhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .fhead .linkbtn { padding: 0; }
 .card .source .platform-icon { width: 14px; height: 14px; }
+
+/* ---------- Favoritos, links rotos y selección ---------- */
+.cardactions .favbtn.on { color: #f5b301; }
+.cardactions .favbtn.on .icon { fill: currentColor; }
+.card.broken .title { color: var(--muted); }
+.brokenbadge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  background: rgba(190, 30, 30, .88);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.brokenbadge .icon { width: 13px; height: 13px; }
+.selcheck {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, .45);
+  color: #fff;
+}
+.selcheck .icon { width: 18px; height: 18px; stroke-width: 3; }
+.card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.card.picked .selcheck { border-color: var(--accent); background: var(--accent); }
+.list.selecting .cardactions { pointer-events: none; opacity: .35; }
+.filterbtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.selectbar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(calc(100vw - 24px), 560px);
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, .45);
+  transform: translateX(-50%);
+}
+.selectbar[hidden] { display: none; }
+.selectcount { padding: 0 6px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.selspacer { flex: 1; }
+.selectbar button { display: grid; place-items: center; min-width: 40px; min-height: 40px; padding: 0 8px; border-radius: 10px; font-size: 14px; }
+.selectbar button:disabled { opacity: .4; }
+.selectbar .icon { width: 20px; height: 20px; }
+@media (max-width: 420px) {
+  .selectcount { font-size: 13px; padding: 0 2px; }
+  .selectbar button { min-width: 36px; padding: 0 4px; }
+}
+
+/* ---------- Miniatura en el editor ---------- */
+.thumbedit { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 8px; }
+.thumbedit .thumb { aspect-ratio: 4 / 3; border-radius: 10px; }
+.thumbedit .ph { font-size: 20px; }
+.thumbbtns { display: grid; gap: 6px; }
+.thumbbtns .fieldlabel { margin: 0; }
+.hint.small { margin: 6px 0 0; font-size: 12px; }
+
+/* ---------- Saltar a un minuto en el reproductor ---------- */
+.timelink {
+  display: inline;
+  min-height: 0;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Estadísticas ---------- */
+.stats { display: grid; gap: 8px; max-height: 65vh; overflow-y: auto; }
+.stattiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stattile { display: grid; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); text-align: center; }
+.stattile b { font-size: 22px; }
+.stattile span { color: var(--muted); font-size: 12px; }
+.stattitle { margin: 10px 0 0; font-size: 14px; }
+.statrow { display: grid; gap: 4px; }
+.stathead { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.statvalue { color: var(--muted); font-variant-numeric: tabular-nums; }
+.statbar { height: 8px; overflow: hidden; border-radius: 999px; background: var(--field); }
+.statbar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+
+/* ---------- Compartir categorías y vista compartida ---------- */
+.catrow .sharebtn.on { color: var(--accent); }
+.shared .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.shared .hint { margin: 18px 0 2px; }
+.sharedname { margin: 0 0 14px; font-size: 22px; }
+
+/* ---------- Respaldos ---------- */
+.switchrow { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; color: var(--text); font-size: 14px; font-weight: 500; }
+.switchrow input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.backuplist { display: grid; gap: 4px; margin-top: 8px; }
+.backuprow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.backuplist .small { justify-self: start; font-size: 14px; }
+.catrow .ghost { display: grid; place-items: center; flex: 0 0 40px; min-height: 40px; padding: 0; }
+.fab[hidden] { display: none; }
+.stats { padding-right: 6px; }

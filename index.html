@@ -115,6 +115,17 @@
     </div>
   </section>
 
+  <main id="sharedView" class="app shared" hidden>
+    <header class="top">
+      <h1>VideoTk</h1>
+      <a class="button secondary" id="sharedOpenApp" href="./">Abrir VideoTk</a>
+    </header>
+    <p class="hint" id="sharedSubtitle">Lista compartida</p>
+    <h2 id="sharedName" class="sharedname"></h2>
+    <ul id="sharedList" class="list"></ul>
+    <p id="sharedEmpty" class="empty" hidden></p>
+  </main>
+
   <main id="appView" class="app" hidden>
     <header class="top">
       <h1>VideoTk</h1>
@@ -137,6 +148,9 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5Z"/></svg>
           <span id="filterBadge" class="fbadge" hidden></span>
         </button>
+        <button id="selectBtn" class="filterbtn" type="button" aria-label="Seleccionar varios" title="Seleccionar varios">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg>
+        </button>
         <span id="count" class="count"></span>
         <div class="viewtoggle" role="group" aria-label="Diseño de la vista">
           <button id="listViewBtn" type="button" aria-label="Ver como lista" title="Ver como lista" aria-pressed="false">
@@ -152,6 +166,17 @@
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty" hidden></p>
     </section>
+
+    <div id="selectBar" class="selectbar" role="toolbar" aria-label="Acciones con los videos seleccionados" hidden>
+      <span id="selectCount" class="selectcount">0</span>
+      <button id="selAll" class="ghost" type="button">Todos</button>
+      <span class="selspacer"></span>
+      <button id="selCat" class="ghost" type="button" aria-label="Mover a una categoría" title="Mover a una categoría"></button>
+      <button id="selSeen" class="ghost" type="button" aria-label="Marcar como vistos" title="Marcar como vistos"></button>
+      <button id="selFav" class="ghost" type="button" aria-label="Marcar como favoritos" title="Marcar como favoritos"></button>
+      <button id="selDelete" class="danger" type="button" aria-label="Eliminar los seleccionados" title="Eliminar"></button>
+      <button id="selClose" class="ghost" type="button" aria-label="Terminar de seleccionar" title="Terminar">✕</button>
+    </div>
 
     <button id="newBtn" class="fab" type="button" aria-haspopup="dialog" aria-label="Nuevo video">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -210,17 +235,46 @@
     <form id="editForm" method="dialog">
       <h2>Editar video</h2>
       <p id="editTitle" class="source"></p>
+      <div class="thumbedit">
+        <div class="thumb"><img id="editThumbImg" alt="" referrerpolicy="no-referrer" hidden><span id="editThumbPh" class="ph"><span class="phplay"></span></span></div>
+        <div class="thumbbtns">
+          <p class="fieldlabel">Miniatura</p>
+          <button id="thumbUploadBtn" class="secondary" type="button">Subir imagen</button>
+          <button id="thumbFetchBtn" class="ghost" type="button">Traer la del video</button>
+        </div>
+      </div>
+      <p id="thumbStatus" class="status" role="status"></p>
+      <input id="thumbFile" type="file" accept="image/*" hidden>
       <p class="fieldlabel" id="editCatLabel">Categoría</p>
       <div id="editCatPicker" class="picker" role="group" aria-labelledby="editCatLabel"></div>
       <label for="editName">Título</label>
       <input id="editName" type="text" maxlength="300">
       <label for="editDesc">Descripción</label>
       <textarea id="editDesc" rows="4"></textarea>
+      <p class="hint small">Consejo: escribe un minuto como <b>1:23</b> y en el reproductor podrás tocarlo para saltar ahí (YouTube y Vimeo).</p>
       <div class="actions">
         <button class="ghost" value="cancel" type="submit">Cancelar</button>
         <button class="primary" value="ok" type="submit">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="moveDialog" aria-labelledby="moveTitle">
+    <h2 id="moveTitle">Mover a categoría</h2>
+    <p id="moveHint" class="hint"></p>
+    <div id="moveCatPicker" class="picker" role="group" aria-labelledby="moveTitle"></div>
+    <div class="actions">
+      <button id="cancelMove" class="ghost" type="button">Cancelar</button>
+      <button id="confirmMove" class="primary" type="button">Mover</button>
+    </div>
+  </dialog>
+
+  <dialog id="statsDialog" aria-labelledby="statsTitle">
+    <h2 id="statsTitle">Estadísticas</h2>
+    <div id="statsBody" class="stats"></div>
+    <div class="actions">
+      <button id="closeStats" class="ghost" type="button">Cerrar</button>
+    </div>
   </dialog>
 
   <dialog id="filtersDialog" class="filtersdialog" aria-labelledby="filtersTitle">
@@ -236,6 +290,10 @@
       <p class="fieldlabel" id="filterPlatformLabel">Plataforma</p>
       <div id="platformFilter" class="chips wrap" role="group" aria-labelledby="filterPlatformLabel"></div>
     </div>
+    <p class="fieldlabel" id="filterOnlyLabel">Mostrar solo</p>
+    <div id="onlyFilter" class="chips wrap" role="group" aria-labelledby="filterOnlyLabel"></div>
+    <p class="fieldlabel" id="sortLabel">Ordenar</p>
+    <div id="sortFilter" class="chips wrap" role="group" aria-labelledby="sortLabel"></div>
     <div class="actions">
       <button id="clearFilters" class="ghost" type="button">Limpiar</button>
       <button id="closeFilters" class="primary" type="button">Listo</button>
@@ -273,6 +331,7 @@
       <input id="photoFile" type="file" accept="image/*" hidden>
     </div>
     <div class="stack">
+      <button id="statsBtn" class="secondary" type="button">Estadísticas</button>
       <button id="changePasswordBtn" class="secondary" type="button">Cambiar contraseña</button>
       <button id="logoutBtn" class="danger-solid" type="button">Cerrar sesión</button>
       <button id="closeAccount" class="ghost" type="button">Cerrar</button>
@@ -316,6 +375,18 @@
         <button id="importBtn" class="secondary" type="button">Importar archivo</button>
       </div>
       <input id="importFile" type="file" accept="application/json,.json" hidden>
+      <label class="switchrow"><input id="autoBackup" type="checkbox"> Respaldo automático semanal en tu cuenta</label>
+      <p id="backupInfo" class="hint small"></p>
+      <div id="backupList" class="backuplist"></div>
+    </section>
+
+    <section class="setting">
+      <h3>Revisar videos</h3>
+      <p class="hint">Busca las miniaturas que faltan o caducaron y avisa de los links que ya no funcionan. Usa un servicio gratuito con límite diario: si no termina, sigue otro día donde quedó.</p>
+      <div class="stack">
+        <button id="checkVideosBtn" class="secondary" type="button">Revisar ahora</button>
+      </div>
+      <p id="checkStatus" class="status" role="status"></p>
     </section>
 
     <div class="actions">

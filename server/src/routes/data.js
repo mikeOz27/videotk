@@ -6,7 +6,9 @@ import { isForeignKeyError, isUniqueError } from '../db.js';
 import { fail, nowIso, requireUser, UUID } from '../http.js';
 import { sha256 } from '../security.js';
 
-const VIDEO_COLUMNS = "id, url, title, COALESCE(custom_title, '') AS custom_title, source, thumbnail, description, category_id, position, created_at, watched_at";
+const VIDEO_COLUMNS = "id, url, title, COALESCE(custom_title, '') AS custom_title, source, thumbnail, description, category_id, position, created_at, watched_at, favorite, broken_at";
+const FILE_MAX = { thumbs: 512 * 1024, backups: 5 * 1024 * 1024 };
+const FILE_NAME = /^[A-Za-z0-9._-]{1,120}$/;
 const MAX_BULK = 5000;
 const AVATAR_MAX = 1024 * 1024;
 
@@ -66,11 +68,14 @@ function videoRow(userId, body) {
     position: position(body.position),
     created_at: createdAt(body.created_at),
     watched_at: watchedAt(body.watched_at),
+    favorite: body.favorite === true ? 1 : 0,
   };
 }
 
-const VIDEO_FIELDS = ['id', 'user_id', 'url', 'url_key', 'title', 'custom_title', 'source', 'thumbnail', 'description', 'category_id', 'position', 'created_at', 'watched_at'];
+const VIDEO_FIELDS = ['id', 'user_id', 'url', 'url_key', 'title', 'custom_title', 'source', 'thumbnail', 'description', 'category_id', 'position', 'created_at', 'watched_at', 'favorite'];
 const values = (row) => VIDEO_FIELDS.map((field) => row[field]);
+// favorite se guarda como 0/1 (sirve igual en los tres motores) y sale como true/false.
+const toVideo = (row) => (row ? { ...row, favorite: Boolean(Number(row.favorite)) } : row);
 const insertVideoSql = `videos (${VIDEO_FIELDS.join(', ')}) VALUES (${VIDEO_FIELDS.map(() => '?').join(', ')})`;
 
 // Imagen JPEG, PNG o WebP según sus primeros bytes (no se confía en lo que diga el navegador).
@@ -94,7 +99,7 @@ export function dataRoutes(db) {
   /* ---------- Videos ---------- */
 
   router.get('/videos', requireUser, async (req, res) => {
-    res.json(await db.all(`SELECT ${VIDEO_COLUMNS} FROM videos WHERE user_id = ? ORDER BY position ASC, created_at DESC`, [req.userId]));
+    res.json((await db.all(`SELECT ${VIDEO_COLUMNS} FROM videos WHERE user_id = ? ORDER BY position ASC, created_at DESC`, [req.userId])).map(toVideo));
   });
 
   router.post('/videos', requireUser, async (req, res) => {
@@ -106,7 +111,7 @@ export function dataRoutes(db) {
       if (isUniqueError(error)) fail(409, '23505', 'Este link ya está guardado.');
       throw error;
     }
-    res.status(201).json(await db.get(`SELECT ${VIDEO_COLUMNS} FROM videos WHERE id = ?`, [row.id]));
+    res.status(201).json(toVideo(await db.get(`SELECT ${VIDEO_COLUMNS} FROM videos WHERE id = ?`, [row.id])));
   });
 
   // Importar varios de una vez: los links que ya estén guardados se saltan.
@@ -135,6 +140,9 @@ export function dataRoutes(db) {
     if ('title' in body) { sets.push('title = ?'); params.push(text(body.title, 300)); }
     if ('watched_at' in body) { sets.push('watched_at = ?'); params.push(watchedAt(body.watched_at)); }
     if ('custom_title' in body) { sets.push('custom_title = ?'); params.push(oneLine(body.custom_title)); }
+    if ('favorite' in body) { sets.push('favorite = ?'); params.push(body.favorite === true ? 1 : 0); }
+    if ('broken_at' in body) { sets.push('broken_at = ?'); params.push(watchedAt(body.broken_at)); }
+    if ('thumbnail' in body) { sets.push('thumbnail = ?'); params.push(httpUrl(body.thumbnail, 'thumbnail', false)); }
     if (!sets.length) fail(400, 'validation_failed', 'No hay nada que cambiar.');
     const { changes } = await db.run(`UPDATE videos SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`, [...params, req.params.id, req.userId]);
     if (!changes) fail(404, 'not_found', 'Ese video no existe.');
@@ -192,6 +200,98 @@ export function dataRoutes(db) {
       throw error;
     }
     res.status(204).end();
+  });
+
+  /* ---------- Listas compartidas (solo lectura) ---------- */
+
+  router.get('/shared_lists', requireUser, async (req, res) => {
+    res.json(await db.all('SELECT id, category_id FROM shared_lists WHERE user_id = ?', [req.userId]));
+  });
+
+  router.post('/shared_lists', requireUser, async (req, res) => {
+    const category = categoryId(req.body && req.body.category_id);
+    if (!category) fail(400, 'validation_failed', 'Falta category_id.');
+    await checkCategory(req.userId, category);
+    const existing = await db.get('SELECT id, category_id FROM shared_lists WHERE user_id = ? AND category_id = ?', [req.userId, category]);
+    if (existing) return res.status(201).json(existing);
+    const id = randomUUID();
+    await db.run('INSERT INTO shared_lists (id, user_id, category_id, created_at) VALUES (?, ?, ?, ?)', [id, req.userId, category, nowIso()]);
+    res.status(201).json({ id, category_id: category });
+  });
+
+  router.delete('/shared_lists/:id', requireUser, async (req, res) => {
+    await db.run('DELETE FROM shared_lists WHERE id = ? AND user_id = ?', [req.params.id, req.userId]);
+    res.status(204).end();
+  });
+
+  // Pública: solo link, título y miniatura de los videos de esa categoría (nunca descripciones).
+  router.get('/shared_lists/:id/public', async (req, res) => {
+    const list = UUID.test(req.params.id) && await db.get(
+      'SELECT s.user_id, s.category_id, c.name FROM shared_lists s JOIN categories c ON c.id = s.category_id AND c.user_id = s.user_id WHERE s.id = ?',
+      [req.params.id.toLowerCase()],
+    );
+    if (!list) fail(404, 'not_found', 'Esa lista no existe.');
+    const videos = await db.all(
+      "SELECT id, url, title, COALESCE(custom_title, '') AS custom_title, source, thumbnail, created_at FROM videos WHERE user_id = ? AND category_id = ? ORDER BY position ASC, created_at DESC",
+      [list.user_id, list.category_id],
+    );
+    res.json({ name: list.name, videos });
+  });
+
+  /* ---------- Archivos: miniaturas (públicas) y respaldos (privados) ---------- */
+
+  function fileTarget(req) {
+    const { bucket, userId, name } = req.params;
+    if (!FILE_MAX[bucket] || !UUID.test(userId) || !FILE_NAME.test(name)) fail(404, 'not_found', 'Ese archivo no existe.');
+    return { bucket, userId: userId.toLowerCase(), name };
+  }
+
+  function ownFile(req) {
+    const target = fileTarget(req);
+    if (target.userId !== req.userId) fail(403, 'forbidden', 'Solo puedes tocar tus archivos.');
+    return target;
+  }
+
+  router.put('/storage/:bucket/:userId/:name', requireUser, express.raw({ type: () => true, limit: FILE_MAX.backups }), async (req, res) => {
+    const { bucket, userId, name } = ownFile(req);
+    // Un respaldo llega como JSON y express.json ya lo leyó: se vuelve a convertir en texto.
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? null));
+    if (data.length > FILE_MAX[bucket]) fail(413, 'too_large', 'El archivo es demasiado grande.');
+    const mime = bucket === 'backups' ? 'application/json' : imageType(data);
+    if (!mime) fail(415, 'invalid_mime_type', 'La imagen debe ser JPEG, PNG o WebP.');
+    const now = nowIso();
+    const { changes } = await db.run('UPDATE files SET mime = ?, data = ?, updated_at = ? WHERE bucket = ? AND user_id = ? AND name = ?', [mime, data, now, bucket, userId, name]);
+    if (!changes) await db.run('INSERT INTO files (bucket, user_id, name, mime, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [bucket, userId, name, mime, data, now]);
+    res.json({ path: `${userId}/${name}` });
+  });
+
+  router.delete('/storage/:bucket/:userId/:name', requireUser, async (req, res) => {
+    const { bucket, userId, name } = ownFile(req);
+    await db.run('DELETE FROM files WHERE bucket = ? AND user_id = ? AND name = ?', [bucket, userId, name]);
+    res.status(204).end();
+  });
+
+  router.get('/storage/:bucket', requireUser, async (req, res) => {
+    if (!FILE_MAX[req.params.bucket]) fail(404, 'not_found', 'Esa carpeta no existe.');
+    const rows = await db.all('SELECT name, updated_at FROM files WHERE bucket = ? AND user_id = ? ORDER BY name DESC', [req.params.bucket, req.userId]);
+    res.json(rows.map((row) => ({ name: row.name, updated_at: row.updated_at })));
+  });
+
+  // Las miniaturas se ven con una etiqueta <img> (públicas); los respaldos solo con la sesión de su dueño.
+  router.get('/storage/:bucket/:userId/:name', async (req, res, next) => {
+    if (req.params.bucket === 'backups') return requireUser(req, res, next);
+    return next();
+  }, async (req, res) => {
+    const target = req.params.bucket === 'backups' ? ownFile(req) : fileTarget(req);
+    const row = await db.get('SELECT mime, data, updated_at FROM files WHERE bucket = ? AND user_id = ? AND name = ?', [target.bucket, target.userId, target.name]);
+    if (!row) fail(404, 'not_found', 'Ese archivo no existe.');
+    res.set({
+      'Content-Type': row.mime,
+      'Cache-Control': target.bucket === 'thumbs' ? 'public, max-age=31536000' : 'no-store',
+      'Last-Modified': new Date(row.updated_at).toUTCString(),
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(Buffer.from(row.data));
   });
 
   /* ---------- Foto de perfil ---------- */

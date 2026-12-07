@@ -66,9 +66,30 @@ function schema(t) {
       position ${t.num} NOT NULL,
       created_at ${t.ts} NOT NULL,
       watched_at ${t.ts},
+      favorite ${t.big} DEFAULT 0,
+      broken_at ${t.ts},
       UNIQUE (user_id, url_key),
       FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
       FOREIGN KEY (category_id, user_id) REFERENCES categories (id, user_id)
+    )${t.table}`,
+    `CREATE TABLE IF NOT EXISTS files (
+      bucket ${t.key} NOT NULL,
+      user_id ${t.id} NOT NULL,
+      name ${t.key} NOT NULL,
+      mime ${t.key} NOT NULL,
+      data ${t.blob} NOT NULL,
+      updated_at ${t.ts} NOT NULL,
+      PRIMARY KEY (bucket, user_id, name),
+      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )${t.table}`,
+    `CREATE TABLE IF NOT EXISTS shared_lists (
+      id ${t.id} PRIMARY KEY,
+      user_id ${t.id} NOT NULL,
+      category_id ${t.id} NOT NULL,
+      created_at ${t.ts} NOT NULL,
+      UNIQUE (user_id, category_id),
+      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id, user_id) REFERENCES categories (id, user_id) ON DELETE CASCADE
     )${t.table}`,
     `CREATE TABLE IF NOT EXISTS avatars (
       user_id ${t.id} PRIMARY KEY,
@@ -176,6 +197,8 @@ export async function openDatabase() {
   for (const statement of schema(TYPES[config.db.client])) await db.exec(statement);
   await addCustomTitle(db);
   await addColumn(db, 'videos', 'watched_at', TYPES[config.db.client].ts);
+  await addColumn(db, 'videos', 'favorite', `${TYPES[config.db.client].big} DEFAULT 0`);
+  await addColumn(db, 'videos', 'broken_at', TYPES[config.db.client].ts);
   for (const [name, target] of INDEXES) {
     if (config.db.client === 'mysql') {
       const table = target.split(' ')[0];

@@ -83,4 +83,7 @@ Todas las rutas van bajo `/api` y, salvo las de entrar, piden `Authorization: Be
 | `POST /videos/bulk` | Importar varios (salta los repetidos) |
 | `GET/POST /categories`, `PATCH/DELETE /categories/:id` | Categorías |
 | `PUT/DELETE /avatar`, `GET /avatars/:userId/avatar.jpg` | Foto de perfil (se guarda en la base) |
+| `PUT/DELETE /storage/:carpeta/:userId/:archivo`, `GET /storage/:carpeta` | Miniaturas (`thumbs`, públicas) y respaldos (`backups`, privados) |
+| `GET/POST /shared_lists`, `DELETE /shared_lists/:id` | Compartir una categoría |
+| `GET /shared_lists/:id/public` | Lista compartida, sin sesión (sin descripciones) |
 | `GET /health` | Comprobar que el servidor y la base responden |

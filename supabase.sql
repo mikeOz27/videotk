@@ -145,3 +145,106 @@ create policy "avatars: cambiar la propia" on storage.objects for update to auth
   with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "avatars: borrar la propia" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ---------- Favoritos y links rotos ----------
+alter table public.videos add column if not exists favorite boolean not null default false;
+-- Cuándo se detectó que el link ya no funciona (vacío = funciona o no se ha revisado).
+alter table public.videos add column if not exists broken_at timestamptz;
+
+-- ---------- Miniaturas guardadas ----------
+-- Las miniaturas de Instagram y Facebook caducan a los pocos días: la app las copia aquí
+-- (o sube la imagen que elija el usuario). Carpeta pública, una por usuario.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('thumbs', 'thumbs', true, 524288, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "thumbs: ver las propias" on storage.objects;
+drop policy if exists "thumbs: subir las propias" on storage.objects;
+drop policy if exists "thumbs: cambiar las propias" on storage.objects;
+drop policy if exists "thumbs: borrar las propias" on storage.objects;
+
+create policy "thumbs: ver las propias" on storage.objects for select to authenticated
+  using (bucket_id = 'thumbs' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "thumbs: subir las propias" on storage.objects for insert to authenticated
+  with check (bucket_id = 'thumbs' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "thumbs: cambiar las propias" on storage.objects for update to authenticated
+  using (bucket_id = 'thumbs' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'thumbs' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "thumbs: borrar las propias" on storage.objects for delete to authenticated
+  using (bucket_id = 'thumbs' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ---------- Respaldos automáticos ----------
+-- Copia semanal de los videos en una carpeta privada del usuario (se guardan las últimas).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('backups', 'backups', false, 5242880, array['application/json'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "backups: ver los propios" on storage.objects;
+drop policy if exists "backups: subir los propios" on storage.objects;
+drop policy if exists "backups: cambiar los propios" on storage.objects;
+drop policy if exists "backups: borrar los propios" on storage.objects;
+
+create policy "backups: ver los propios" on storage.objects for select to authenticated
+  using (bucket_id = 'backups' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "backups: subir los propios" on storage.objects for insert to authenticated
+  with check (bucket_id = 'backups' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "backups: cambiar los propios" on storage.objects for update to authenticated
+  using (bucket_id = 'backups' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'backups' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "backups: borrar los propios" on storage.objects for delete to authenticated
+  using (bucket_id = 'backups' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ---------- Listas compartidas ----------
+-- Un link de solo lectura para una categoría. Quien lo abre ve los videos (link, título y miniatura),
+-- nunca las descripciones ni el resto de la cuenta.
+create table if not exists public.shared_lists (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  category_id uuid not null,
+  created_at  timestamptz not null default now(),
+  unique (user_id, category_id),
+  foreign key (category_id, user_id) references public.categories (id, user_id) on delete cascade
+);
+
+alter table public.shared_lists enable row level security;
+
+drop policy if exists "listas: ver las propias" on public.shared_lists;
+drop policy if exists "listas: crear las propias" on public.shared_lists;
+drop policy if exists "listas: borrar las propias" on public.shared_lists;
+
+create policy "listas: ver las propias" on public.shared_lists
+  for select to authenticated using ((select auth.uid()) = user_id);
+create policy "listas: crear las propias" on public.shared_lists
+  for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "listas: borrar las propias" on public.shared_lists
+  for delete to authenticated using ((select auth.uid()) = user_id);
+
+revoke all on public.shared_lists from anon;
+grant select, insert, delete on public.shared_lists to authenticated;
+
+-- Lo único que puede leer un visitante sin cuenta: la lista cuyo id conoce.
+create or replace function public.shared_list(list_id uuid)
+returns json
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select json_build_object(
+    'name', c.name,
+    'videos', coalesce((
+      select json_agg(json_build_object(
+        'id', v.id, 'url', v.url, 'title', v.title, 'custom_title', v.custom_title,
+        'source', v.source, 'thumbnail', v.thumbnail, 'created_at', v.created_at
+      ) order by v.position, v.created_at desc)
+      from public.videos v
+      where v.user_id = s.user_id and v.category_id = s.category_id
+    ), '[]'::json)
+  )
+  from public.shared_lists s
+  join public.categories c on c.id = s.category_id and c.user_id = s.user_id
+  where s.id = list_id;
+$$;
+
+revoke all on function public.shared_list(uuid) from public;
+grant execute on function public.shared_list(uuid) to anon, authenticated;
