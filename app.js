@@ -4,6 +4,7 @@ const CONFIG = window.VIDEOTECA_CONFIG || {};
 const LEGACY_KEY = 'videoteca.items.v1'; // videos guardados antes de tener cuenta
 const COLUMNS = 'id,url,title,custom_title,source,thumbnail,description,category_id,position,created_at,watched_at';
 const WATCH_KEY = 'videotk.watchFilter';
+const PLATFORM_KEY = 'videotk.platformFilter';
 const FILTER_KEY = 'videotk.filter';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
@@ -34,7 +35,7 @@ const ui = {
   save: $('saveBtn'), status: $('status'), preview: $('preview'), previewImg: $('previewImg'),
   previewPh: $('previewPh'), previewSource: $('previewSource'), previewTitle: $('previewTitle'),
   search: $('search'), count: $('count'), list: $('list'), empty: $('empty'),
-  editDialog: $('editDialog'), editForm: $('editForm'), watchFilter: $('watchFilter'), editTitle: $('editTitle'), editName: $('editName'), editDesc: $('editDesc'),
+  editDialog: $('editDialog'), editForm: $('editForm'), watchFilter: $('watchFilter'), platformFilter: $('platformFilter'), editTitle: $('editTitle'), editName: $('editName'), editDesc: $('editDesc'),
   accountDialog: $('accountDialog'), settingsDialog: $('settingsDialog'), importFile: $('importFile'),
   newDialog: $('newDialog'), notice: $('notice'),
   viewer: $('viewer'), player: $('player'), viewerSource: $('viewerSource'),
@@ -59,6 +60,9 @@ if (activeFilter !== null && typeof activeFilter !== 'string') activeFilter = nu
 // Filtro de visto: 'all' (todos), 'pending' (por ver) o 'seen' (vistos).
 let watchFilter = 'all';
 try { const saved = localStorage.getItem(WATCH_KEY); if (saved === 'pending' || saved === 'seen') watchFilter = saved; } catch { /* todos */ }
+// Filtro de plataforma: null = todas; si no, el id de platformOf().
+let platformFilter = null;
+try { platformFilter = localStorage.getItem(PLATFORM_KEY) || null; } catch { /* todas */ }
 
 /* ---------- Base de datos ---------- */
 
@@ -400,6 +404,42 @@ function setFilter(value) {
   render();
 }
 
+// Plataformas de tus videos, de la que más tiene a la que menos. La fila solo sale si hay 2 o más.
+function platformCounts() {
+  const counts = new Map();
+  for (const item of items) {
+    const platform = platformOf(item.url);
+    const entry = counts.get(platform.id) || { platform, count: 0 };
+    entry.count += 1;
+    counts.set(platform.id, entry);
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.platform.name.localeCompare(b.platform.name));
+}
+
+// El filtro guardado solo se aplica si todavía hay videos de esa plataforma.
+function currentPlatform() {
+  return platformFilter && items.some((item) => platformOf(item.url).id === platformFilter) ? platformFilter : null;
+}
+
+function renderPlatformFilter() {
+  const list = platformCounts();
+  const active = currentPlatform();
+  ui.platformFilter.hidden = list.length < 2 && !active;
+  const nodes = [chip(`Todas · ${items.length}`, active === null, () => setPlatformFilter(null), 'chip soft')];
+  for (const { platform, count } of list) {
+    const button = chip('', active === platform.id, () => setPlatformFilter(platform.id), 'chip soft');
+    button.append(platformLabel(platform, `${platform.name} · ${count}`));
+    nodes.push(button);
+  }
+  ui.platformFilter.replaceChildren(...nodes);
+}
+
+function setPlatformFilter(value) {
+  platformFilter = value;
+  try { if (value) localStorage.setItem(PLATFORM_KEY, value); else localStorage.removeItem(PLATFORM_KEY); } catch { /* no es grave */ }
+  render();
+}
+
 function setWatchFilter(value) {
   watchFilter = value;
   try { localStorage.setItem(WATCH_KEY, value); } catch { /* no es grave */ }
@@ -438,6 +478,7 @@ function renderFilters() {
     chip(`Por ver · ${items.length - seenCount}`, watchFilter === 'pending', () => setWatchFilter('pending'), 'chip soft'),
     chip(`Vistos · ${seenCount}`, watchFilter === 'seen', () => setWatchFilter('seen'), 'chip soft'),
   );
+  renderPlatformFilter();
   updateFilterFade();
   const pressed = ui.filters.querySelector('[aria-pressed="true"]');
   if (pressed && filter !== null) pressed.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -513,6 +554,51 @@ function newId() {
 
 function hostOf(url) {
   try { return new URL(url).hostname.replace(/^(www|m|vm|vt)\./, ''); } catch { return ''; }
+}
+
+// Plataformas conocidas: se reconocen por el dominio del link (y sus subdominios).
+const PLATFORMS = [
+  { id: 'youtube', name: 'YouTube', color: '#ff0033', hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] },
+  { id: 'facebook', name: 'Facebook', color: '#1877f2', hosts: ['facebook.com', 'fb.watch', 'fb.com'] },
+  { id: 'instagram', name: 'Instagram', color: '#e1306c', hosts: ['instagram.com', 'instagr.am'] },
+  { id: 'tiktok', name: 'TikTok', color: '#25f4ee', hosts: ['tiktok.com'] },
+  { id: 'x', name: 'X', color: '#a3a3a3', hosts: ['x.com', 'twitter.com', 't.co'] },
+  { id: 'threads', name: 'Threads', color: '#a3a3a3', hosts: ['threads.net', 'threads.com'] },
+  { id: 'vimeo', name: 'Vimeo', color: '#1ab7ea', hosts: ['vimeo.com'] },
+  { id: 'twitch', name: 'Twitch', color: '#9146ff', hosts: ['twitch.tv'] },
+  { id: 'kick', name: 'Kick', color: '#53fc18', hosts: ['kick.com'] },
+  { id: 'reddit', name: 'Reddit', color: '#ff4500', hosts: ['reddit.com', 'redd.it'] },
+  { id: 'dailymotion', name: 'Dailymotion', color: '#0d65d9', hosts: ['dailymotion.com', 'dai.ly'] },
+  { id: 'pinterest', name: 'Pinterest', color: '#e60023', hosts: ['pinterest.com', 'pin.it'] },
+  { id: 'snapchat', name: 'Snapchat', color: '#fffc00', hosts: ['snapchat.com'] },
+  { id: 'linkedin', name: 'LinkedIn', color: '#0a66c2', hosts: ['linkedin.com', 'lnkd.in'] },
+  { id: 'rumble', name: 'Rumble', color: '#85c742', hosts: ['rumble.com'] },
+  { id: 'bilibili', name: 'Bilibili', color: '#00a1d6', hosts: ['bilibili.com', 'b23.tv'] },
+];
+const platformCache = new Map();
+
+// { id, name, color }: la plataforma del link, o su dominio si no es una conocida.
+function platformOf(url) {
+  if (platformCache.has(url)) return platformCache.get(url);
+  const host = hostOf(url);
+  let hostname = '';
+  try { hostname = new URL(url).hostname.toLowerCase(); } catch { /* link raro */ }
+  const known = PLATFORMS.find((p) => p.hosts.some((h) => hostname === h || hostname.endsWith(`.${h}`)));
+  const result = known || { id: `web:${host}`, name: host || 'Web', color: '' };
+  platformCache.set(url, result);
+  return result;
+}
+
+// Nombre de la plataforma con su punto de color (para tarjetas, filtros y reproductor).
+function platformLabel(platform, text = platform.name) {
+  const span = el('span', 'platform');
+  if (platform.color) {
+    const dot = el('span', 'pdot');
+    dot.style.background = platform.color;
+    span.append(dot);
+  }
+  span.append(text);
+  return span;
 }
 
 // Acepta texto compartido ("Mira esto https://…") y links sin https://.
@@ -780,7 +866,7 @@ function openViewer(item) {
 
   ui.player.classList.toggle('vertical', embed.vertical);
   ui.player.replaceChildren(frame);
-  ui.viewerSource.textContent = [item.source || embed.label, catName(item.categoryId), watchedLabel(item)].filter(Boolean).join(' · ');
+  ui.viewerSource.replaceChildren(platformLabel(platformOf(item.url)), ...[catName(item.categoryId), watchedLabel(item)].filter(Boolean).map((text) => ` · ${text}`));
   ui.viewerTitle.textContent = shownTitle(item);
   ui.viewerDesc.textContent = shownDesc(item);
   ui.viewerOpen.href = item.url;
@@ -861,7 +947,8 @@ function renderCard(item) {
   setThumb(img, placeholder, item.thumbnail, item.url);
 
   const meta = el('div', 'meta');
-  const source = el('p', 'source', item.source);
+  const source = el('p', 'source');
+  source.append(platformLabel(platformOf(item.url)));
   const category = catName(item.categoryId);
   if (category) source.append(' · ', el('span', 'cattag', category));
   meta.append(source, el('p', 'title', shownTitle(item)));
@@ -904,7 +991,8 @@ function render() {
   const visible = items.filter((item) =>
     (filter === null || (filter === '' ? !catById(item.categoryId) : item.categoryId === filter))
     && (watchFilter === 'all' || (watchFilter === 'seen') === !!item.watchedAt)
-    && (!query || `${item.customTitle} ${item.title} ${item.description} ${catName(item.categoryId)} ${item.source} ${item.url}`.toLowerCase().includes(query)));
+    && (!currentPlatform() || platformOf(item.url).id === currentPlatform())
+    && (!query || `${item.customTitle} ${item.title} ${item.description} ${catName(item.categoryId)} ${platformOf(item.url).name} ${item.url}`.toLowerCase().includes(query)));
 
   ui.list.replaceChildren(...visible.map(renderCard));
   const total = items.length === 1 ? '1 video' : `${items.length} videos`;
@@ -914,6 +1002,7 @@ function render() {
   ui.empty.hidden = visible.length > 0;
   ui.empty.textContent = !items.length ? 'Pulsa «+ Nuevo» para guardar tu primer video.'
     : query ? 'Ningún video coincide con la búsqueda.'
+    : currentPlatform() && !items.some((item) => platformOf(item.url).id === currentPlatform()) ? 'No hay videos de esa plataforma.'
     : watchFilter === 'pending' ? '¡Al día! No tienes videos por ver aquí.'
     : watchFilter === 'seen' ? 'Todavía no marcaste ningún video como visto aquí.'
     : 'No hay videos en esta categoría.';

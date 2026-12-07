@@ -1081,8 +1081,15 @@ html.show-intro:not(.intro-out) .auth * { animation-play-state: paused !importan
 }
 
 /* ---------- Visto ---------- */
-.chips.watchfilter { margin: -4px 0 12px; }
-.chips.watchfilter .chip { padding-block: 4px; font-size: 13px; }
+.chips.watchfilter, .chips.platfilter {
+  margin: -4px -16px 12px;
+  padding: 0 16px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.chips.watchfilter::-webkit-scrollbar, .chips.platfilter::-webkit-scrollbar { display: none; }
+.chips.watchfilter .chip, .chips.platfilter .chip { flex-shrink: 0; padding-block: 4px; font-size: 13px; white-space: nowrap; }
 .card.seen .thumb img, .card.seen .ph { opacity: .5; filter: saturate(.6); }
 .card.seen .title { color: var(--muted); }
 .seenbadge {
@@ -1101,3 +1108,8 @@ html.show-intro:not(.intro-out) .auth * { animation-play-state: paused !importan
 }
 .seenbadge .icon { width: 13px; height: 13px; }
 .cardactions .seenbtn.on { color: var(--accent); }
+
+/* ---------- Plataforma ---------- */
+.platform { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.pdot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); }
+.card .source .platform { vertical-align: middle; }
